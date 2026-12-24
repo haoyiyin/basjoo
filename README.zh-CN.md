@@ -4,13 +4,11 @@
 
 <p align="center">
 <a href="https://www.docker.com/"><img src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white" alt="Docker"></a>
-<a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI"></a>
+<a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-00ADD8?logo=go&logoColor=white" alt="Go"></a>
+<a href="https://www.sqlite.org/"><img src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white" alt="SQLite"></a>
 <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white" alt="Vite"></a>
 <a href="https://react.dev/"><img src="https://img.shields.io/badge/React_18-61DAFB?logo=react&logoColor=black" alt="React 18"></a>
-<a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white" alt="Python"></a>
 <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript"></a>
-<a href="https://www.sqlite.org/"><img src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white" alt="SQLite"></a>
-<a href="https://qdrant.tech/"><img src="https://img.shields.io/badge/Qdrant-Vector_Search-DC244C" alt="Qdrant"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
 </p>
 
@@ -24,20 +22,25 @@ Basjoo 是一个可自托管的开源 AI 客服平台：把网站和一批文档
 curl -fsSL https://raw.githubusercontent.com/haoyiyin/basjoo/main/install-deploy.sh | sudo sh
 ```
 
-全新的 **Ubuntu / Debian** 机器上一条命令搞定：缺 Docker 就装、拉代码、起 `prod` profile、等健康检查
-通过、打印后台地址。注册的第一个账号就是工作区超级管理员。已经 clone 过？在仓库里跑
+全新的 **Ubuntu / Debian** 机器上一条命令搞定：缺 Docker 就装、拉代码、起 `prod` profile（单个 `basjoo`
+容器）、等健康检查通过、打印后台地址。注册的第一个账号就是工作区超级管理员。已经 clone 过？在仓库里跑
 `sudo sh install-deploy.sh`。
 
-**其他发行版也能用**——只要机器上已经有 Docker Engine（带 Compose 插件）、`git`、`python3`，脚本就跳过
-装包直接部署；缺东西时会停下并明确告诉你装什么。想自己用 Compose 起？看下面的「手动 Docker Compose」。
+**其他发行版也能用**——只要机器上已经有 Docker Engine（带 Compose 插件）、`git`、`curl`，脚本就跳过装包
+直接部署；缺东西时会停下并明确告诉你装什么。宿主机不需要 Python 运行时。想自己用 Compose 起？看下面的
+「手动 Docker Compose」。
 
-- **FastAPI 后端**（`backend/`）——智能体、知识库、RAG 检索、SSE 流式聊天、定制问答、留资、数据看板、Webhook、认证、定时任务
+- **单二进制 Go 服务端**（`cmd/basjoo`）——通过 `go:embed` 内置构建好的 Vite 单页后台
+  （`internal/web/spa/`）与组件 SDK（`internal/web/static/sdk.js`）；内置 HTTP/HTTPS、gzip、安全响应头、
+  SSE 聊天、REST API、管理端 WebSocket 中枢、SQLite 持久化、向量检索与后台定时任务
 - **Vite 单页后台**（`frontend-nextjs/`，目录名是上一代 Next.js 版本的遗留）
-- **可嵌入聊天组件**（`widget/`）——一个 `<script>` 标签，通过 HTTP + SSE 与后端通信
-- **检索栈**——Qdrant 存向量，SQLite 存业务数据，Redis 做限流，`basjoo-crawler` 抓取容器用无头浏览器渲染页面
+- **可嵌入聊天组件**（`widget/`）——一个 `<script>` 标签，通过 HTTP + SSE 与服务端通信
+- **可选基础设施 profile**——Qdrant（`--profile qdrant`，`VECTOR_BACKEND=qdrant`）、Go 无头 Chromium
+  sidecar（`--profile browser`，`CRAWLER_MODE=browser` 或 `auto`），以及自托管 TEI 嵌入容器
+  （`--profile local-embed`）。不再需要 Redis，也不会启动 Redis。
 
-整套服务跑在 Docker Compose 里。不依赖任何外部 SaaS：LLM 推理交给你配置的服务商，全新安装自带**本地
-embedding 容器**，所以在没有任何 API 密钥之前知识库就能用。**不需要 GPU。**
+整套服务跑在 Docker Compose 里。不依赖任何外部 SaaS：LLM 推理交给你配置的服务商，默认检索栈只用 SQLite；
+需要本地嵌入时再用可选的 `local-embed` profile，在没有 Embedding API 密钥之前知识库也能用。**不需要 GPU。**
 
 ## 功能
 
@@ -108,9 +111,9 @@ git clone https://github.com/haoyiyin/basjoo.git
 cd basjoo
 cp .env.example .env        # 可选：所有配置都有可用默认值
 
-docker compose --profile prod up -d     # nginx 监听 :80（./ssl 里有证书时同时开 :443）
+docker compose --profile prod up -d     # 单个 basjoo 容器监听 :80（./ssl 里有证书时同时开 :443）
 # 或者带热重载的开发环境：
-docker compose --profile dev up --watch # 前端 :3000，后端 :8000
+docker compose --profile dev up --watch # Vite 后台 :3000，Go 服务端 :8000
 ```
 
 然后打开后台注册第一个管理员：
@@ -120,53 +123,80 @@ docker compose --profile dev up --watch # 前端 :3000，后端 :8000
 
 到 **调试区 → AI 设置** 填一个服务商密钥（或给默认智能体设 `DEEPSEEK_API_KEY`），自带的示例智能体就能对话了——或者干脆先不填密钥，整理几条关键词问答对，直接体验脚本化关键词路径。
 
+可选基础设施通过显式 Compose profile 开启：
+
+```bash
+docker compose --profile qdrant up -d --build       # 并设置 VECTOR_BACKEND=qdrant
+docker compose --profile browser up -d --build      # 并设置 CRAWLER_MODE=browser（或 auto）
+docker compose --profile local-embed up -d          # 自托管 TEI embedding 容器
+```
+
 ### 默认端口
 
 | 服务 | dev | prod |
 |---|---|---|
-| 管理后台 | `localhost:3000` | `localhost:80`（nginx） |
-| 后端 API | `localhost:8000` | 经 nginx |
-| Qdrant | `127.0.0.1:6333` | 仅容器网络 |
-| Redis | `127.0.0.1:6379` | 仅容器网络 |
+| 管理后台 | `localhost:3000` | `localhost:80`（由 `basjoo` 提供） |
+| Go API / 内置单页后台 | `localhost:8000` | `localhost:80`（同一容器） |
+| HTTPS（`./ssl` 有证书时） | — | `localhost:443` |
+| 可选 Qdrant（`--profile qdrant`） | `127.0.0.1:6333` | `127.0.0.1:6333` |
+| 可选浏览器 sidecar（`--profile browser`） | 容器网络内 `:8001` | 容器网络内 `:8001` |
+| 可选本地嵌入（`--profile local-embed`） | 容器网络内 `:80` | 容器网络内 `:80` |
+
+默认生产栈是**一个容器**（`basjoo`）。不再需要 Redis，也不会启动 Redis。
 
 ## 系统要求
 
-LLM 推理始终是外部 API 调用。Embedding 也可以走外部，但默认栈会跑自带的 `local-embed` 容器（纯 CPU，常驻约
-1.2 GB）。抓取容器用无头 Chromium 渲染页面：首次抓取后常驻约 380 MB，8 个页面并发时约 425 MB（浏览器进程
-全局共享，并发几乎不额外占内存），镜像约 2.1 GB。
+默认单容器生产栈在 **1 vCPU / 512 MB–1 GB 内存** 的 VPS 上即可舒适运行：整体空闲常驻约 30–60 MB RSS，
+SQLite 加内置向量存储让内存占用保持平稳。永远不需要 GPU。swap 不是必需，但预留 1–2 GB swap 会让原地
+构建 Vite 单页后台的 Docker 镜像过程更从容。
+
+可选 profile 只在启动时增加自己的内存：
+
+- `--profile local-embed`：TEI 嵌入服务约 1–1.5 GB（纯 CPU）。
+- `--profile browser`：Chromium 活跃时约 300–600 MB；超过 `BROWSER_IDLE_TIMEOUT_SECONDS`（默认 `120`）
+  无请求后 sidecar 会关闭 Chromium 并回收内存。
+- `--profile qdrant`：增加 Qdrant 进程及其 `qdrant-data` 卷。
 
 | | 最低配置 | 推荐配置 |
 |---|---|---|
-| CPU | 2 vCPU | 2–4 vCPU |
-| 内存 | 4 GB | 8 GB |
-| 磁盘 | 25 GB | 50 GB |
+| CPU | 1 vCPU | 2–4 vCPU |
+| 内存 | 512 MB–1 GB | 2–4 GB |
+| 磁盘 | 10 GB | 25 GB |
 | 操作系统 | Ubuntu 22.04+ / Debian 11+ | Ubuntu 22.04+ / Debian 12+ |
 | Docker | 20.10+ 且带 Compose 插件 | 最新版 |
 
-这些数字是在我们的参考机器上量的，代码里没有任何地方强制：`install-deploy.sh` 只检查发行版是不是 Ubuntu /
-Debian 系，compose 也没给任何服务设内存上限。内存下限已包含嵌入容器。它的模型（`ibm-granite/granite-embedding-97m-multilingual-r2`，约 400 MB）首次
-启动时下载一次并存入 `local-embed-cache` 卷；下载期间服务照常可用，示例智能体会在下次登录时创建。想改用
-托管 Embedding API，就用 `jina` / `siliconflow` / `custom` 新建知识库，并停掉 `local-embed`。
+`install-deploy.sh` 只要求 Docker Engine（带 Compose 插件）、`git` 和 `curl`——宿主机不需要安装 Python 3。
+这些数字是在我们的参考机器上量的，代码里没有任何地方强制：`install-deploy.sh` 只检查发行版是不是
+Ubuntu / Debian 系，compose 也没给任何服务设内存上限。可选的本地嵌入模型
+（`ibm-granite/granite-embedding-97m-multilingual-r2`，约 400 MB）首次启动时下载一次并存入
+`local-embed-cache` 卷；下载期间其余服务照常可用。
 
 ## 工作原理
 
 ```
-浏览器 ──▶ 组件 / 管理后台
-             │  HTTP + SSE
+浏览器 ──▶ 组件（sdk.js）/ 管理后台（内置于 Go 二进制）
+             │  HTTP + SSE + WebSocket
              ▼
-        nginx（prod）──▶ FastAPI 后端 ──▶ Qdrant        （向量，每个知识库一个集合）
-                              │      └──▶ SQLite        （智能体、知识库、文档、会话、线索）
-                              ├────────▶ Redis         （限流）
-                              ├────────▶ basjoo-crawler （crawl4ai，无头 Chromium）
-                              ├────────▶ local-embed   （TEI，CPU embedding）
-                              └────────▶ LLM 服务商    （OpenAI 兼容 HTTP）
+        basjoo（单个 Go 二进制，cmd/basjoo）
+          ├── internal/web        内置 SPA + sdk.js、gzip、安全响应头、
+          │                       SERVER_DOMAIN 域名守卫、TLS 与 HTTP→HTTPS 跳转
+          ├── internal/api        REST + SSE + WebSocket API
+          ├── internal/kb         知识库生命周期、入库、检索、问答、附件
+          ├── internal/vector     SQLite float32 余弦（默认）或 Qdrant REST
+          ├── internal/crawler    HTTP + Readability + HTML→Markdown（默认），
+          │                       可选的无头 Chromium sidecar 客户端
+          ├── internal/db         纯 Go SQLite（modernc.org/sqlite，WAL）
+          ├── internal/scheduler  7 个后台维护 / 投递循环
+          └── 外部 LLM / embedding API（或可选的 local-embed TEI）
 ```
 
 ### 知识库
 
-`KnowledgeBase → KbDocument → KbChunk`，按工作区隔离。每个知识库一个 Qdrant 集合（`kb_<12 位十六进制>`，
-余弦距离），检索时带 `kb_id` payload 过滤。切块默认 512 / 64，embedding 每批不超过 100 条；检索先取 `top_k × 2` 个候选
-再按分数过滤。生效的相似度阈值依次是：请求参数 → 智能体的 `similarity_threshold` → 服务默认值。
+`KnowledgeBase → KbDocument → KbChunk`，按工作区隔离。默认向量后端内置在 SQLite 中：float32 余弦相似度
+直接在同一 SQLite 数据库里按知识库过滤并扫描。设置 `VECTOR_BACKEND=qdrant` 时，每个知识库使用一个 Qdrant
+集合（`kb_<12 位十六进制>`，余弦距离），检索时带 `kb_id` payload 过滤。切块默认 512 / 64，embedding 每批不
+超过 100 条；检索先取 `top_k × 2` 个候选再按分数过滤。生效的相似度阈值依次是：请求参数 → 智能体的
+`similarity_threshold` → 服务默认值。
 
 绑定是智能体与知识库之间唯一的联系：`PUT /api/v1/agents/{agent_id}/knowledge-base`。因为 `agents.kb_id`
 是 `UNIQUE`，一个知识库最多被一个智能体使用；删除智能体只会清掉这个指针，知识库、文档、分块和 URL 来源都保留。
@@ -180,7 +210,7 @@ Debian 系，compose 也没给任何服务设内存上限。内存下限已包�
 回答命中的问题，未命中则回落到受限回复。
 会话 ID 可枚举，所以公开接口要求调用方带自己的 `visitor_id`，别人的会话一律 `404 Session not found`。
 
-机器人是否开口只由一道闸门决定：`services/session_state.answer_gate` 要求 `status="active"`、
+机器人是否开口只由一道闸门决定：`internal/chat`（`AnswerGate`）要求 `status="active"`、
 `mode="ai"`，**并且**智能体当前处于营业时间内。其余情况仍会把访客消息存库、但一句都不回，并通过
 `done.no_answer_reason` 说明原因（`taken_over`、`resolved`、`closed`、`paused`、`human` 或 `after_hours`）。
 `after_hours` 是唯一保持 `mode` 为 `ai` 的情况，同时把运营配置的 `away_message` 作为可见回复下发——
@@ -220,37 +250,43 @@ Debian 系，compose 也没给任何服务设内存上限。内存下限已包�
 
 ## 配置
 
-配置来自环境变量或 `.env`（`pydantic-settings`）。下表每一项都有可用默认值；`docker-compose.yml` 只覆盖
-`dev` 与 `prod` 两个 profile 之间不同的那几项。
+配置来自环境变量或 `.env`（由 `internal/config` 读取）。下表每一项都有可用默认值；`docker-compose.yml` 只覆盖
+各 profile 之间不同的那几项。
 
 | 变量 | 默认值 | 用途 |
 |---|---|---|
-| `DATABASE_URL` | `sqlite:///./data/basjoo.db` | 业务数据（只有 SQLite，没有 PostgreSQL 分支） |
-| `REDIS_URL` | `redis://redis:6379/0` | 限流 |
-| `QDRANT_URL` | `http://localhost:6333` | 向量库 |
-| `QDRANT_API_KEY` | 未设置 | 需要鉴权的 Qdrant 所用密钥 |
-| `SCRAPLING_SERVICE_URL` | `http://scrapling-service:8001` | 网页入库调用的抓取服务 |
+| `DATABASE_URL` | `sqlite:///./data/basjoo.db`（Compose 里为 `sqlite:////app/data/basjoo.db`） | 业务数据（只有 SQLite） |
+| `VECTOR_BACKEND` | `sqlite` | `sqlite` 内置向量存储，或 `qdrant`（配合 `--profile qdrant`） |
+| `QDRANT_URL` / `QDRANT_API_KEY` / `QDRANT_TIMEOUT` | `http://qdrant:6333` / 未设置 / `30` | 可选 Qdrant 后端连接 |
+| `CRAWLER_MODE` | `light` | `light` 内置 HTTP 抓取 + readability，`browser` 仅用 sidecar，或 `auto`（有 sidecar 就用，否则回退 light） |
+| `SCRAPLING_SERVICE_URL` | Compose 里 `http://browser:8001` | 浏览器 sidecar 地址；保留旧名以兼容既有配置 |
+| `BROWSER_IDLE_TIMEOUT_SECONDS` / `BROWSER_MAX_CONCURRENT` | `120` / `2` | 无头 Chromium sidecar 空闲自动关闭与并发上限 |
 | `SECRET_KEY` / `SECRET_KEY_FILE` | 自动生成 → `/app/data/.secret_key` | JWT 签名 |
-| `ENCRYPTION_KEY` / `ENCRYPTION_KEY_FILE` | 自动生成 → `/app/data/.encryption_key` | 加密存储服务商密钥、Webhook 密钥与身份密钥 |
-| `DEFAULT_AGENT_ID` | 自动生成 → `/app/data/.agent_id` | 固定默认组件智能体身份 |
+| `ENCRYPTION_KEY` / `ENCRYPTION_KEY_FILE` | 自动生成 → `/app/data/.encryption_key` | 加密存储服务商密钥、Webhook 密钥与身份密钥（兼容 Fernet `enc:`） |
+| `DEFAULT_AGENT_ID` / `AGENT_ID_FILE` | 自动生成 → `/app/data/.agent_id` | 固定默认组件智能体身份 |
 | `PUBLIC_BASE_URL` | 未设置 | 拼嵌入代码与 `/config:public` 用的公网地址；不设则依次信任 `X-Forwarded-Host`、`Host` |
+| `SERVER_DOMAIN` | 未设置 | 规范域名白名单；其他 Host 返回 `421 Misdirected Request`（`/health` 保持可用） |
 | `ALLOWED_ORIGINS` | 代码里 `*`，dev 为 `*`，prod 为空 | CORS 白名单；空表示不允许跨域调用 |
 | `CORS_ALLOW_NULL_ORIGIN` | `false` | 接受 `Origin: null` 的沙箱 iframe |
-| `TRUSTED_PROXY_IPS` | 空；compose 里为 `172.16.0.0/12` | 可信任 `X-Forwarded-For` / `X-Real-IP` 的对端；为空时所有限流按 socket 对端计数 |
+| `TRUSTED_PROXY_IPS` | 空 | 可信任 `X-Forwarded-For` / `X-Real-IP` 的对端；为空时所有限流按 socket 对端计数 |
 | `SSRF_PROTECTION_ENABLED` | `false` | 拦截用户所填 URL 解析到内网/链路本地地址 |
 | `LOCAL_EMBEDDING_BASE_URL` | `http://local-embed:80/v1` | `local` 知识库使用的端点 |
 | `LOCAL_EMBEDDING_MODEL` | `ibm-granite/granite-embedding-97m-multilingual-r2` | 该端点上的模型 |
-| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_BURST_SIZE` | `1000` / `200` | 全局限流 |
+| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_BURST_SIZE` | `1000` / `200` | 进程内全局限流 |
 | `LOGIN_RATE_LIMIT_MAX_ATTEMPTS` / `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `5` / `300` | 登录失败限流，按 IP 与按账号各计一份 |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` / `SMTP_USE_TLS` | 空 / `587` / … / `true` | 会话记录邮件；主机为空时该路由返回 `503`，不是发送失败 |
-| `REQUIRE_SECRET_KEY` | 未设置；`prod` compose 里为 `true` | 设为 `true` 时拒绝用自动生成的密钥启动（由容器入口脚本检查，不由应用检查） |
-| `SERVER_DOMAIN` | 未设置 | nginx 规范域名，其他 Host 直接 `444` |
-| `LOG_LEVEL` | `INFO` | |
-| `DEBIAN_MIRROR` | `http://deb.debian.org` | 后端与抓取镜像构建时的 apt 源；代理会破坏默认源时改它 |
+| `REQUIRE_SECRET_KEY` | `false` | 拒绝用自动生成或不安全的密钥启动 |
+| `HTTP_PORT` / `HTTPS_PORT` / `CONTAINER_HTTPS_PORT` | `80` / `443` / `8443` | Compose 发布的宿主机 HTTP/HTTPS 端口与容器内 HTTPS 端口 |
+| `PUBLIC_HTTPS_PORT` | `${HTTPS_PORT:-443}` | 拼进 HTTP→HTTPS 跳转地址的外部 HTTPS 端口 |
+| `LOG_LEVEL` | `INFO` | 日志级别 |
+| `DEBIAN_MIRROR` | `http://deb.debian.org` | 可选浏览器 sidecar 镜像构建时的 apt 源；代理会破坏默认源时改它 |
+
+不再需要 Redis：限流、任务锁与管理端 WebSocket 中枢都在进程内完成。旧的 `REDIS_URL` / 缓存变量只为让旧
+`.env` 正常加载而保留；栈里没有 Redis 容器也没有 Redis 卷。
 
 `SSRF_PROTECTION_ENABLED` 默认关闭：fake-ip / 分离解析的 DNS（sing-box、clash）会把普通公网站点解析进私有
-网段，开着会拒绝所有真实抓取。协议、内嵌凭据、空主机名、`localhost`、直接 IP 字面量这几种检查始终生效；
-抓取服务遵循同一个开关。
+网段，开着会拒绝所有真实抓取。协议、内嵌凭据、空主机名、`localhost`、直接 IP 字面量这几种检查始终在
+`internal/crawler/url_safety.go` 里生效；可选浏览器 sidecar 遵循同一个开关。
 
 `DEFAULT_AGENT_ID` 只固定 id，不会重建被删掉的智能体记录。要么恢复数据卷，要么用
 `CREATE_DEFAULT_AGENT_ON_BOOTSTRAP=true` 启动一次。
@@ -258,28 +294,44 @@ Debian 系，compose 也没给任何服务设内存上限。内存下限已包�
 ## 开发
 
 ```bash
-# 后端
-cd backend && python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt && python3 main.py        # :8000，/health
+# Go 服务端（单个二进制）
+go run ./cmd/basjoo serve                                 # :8000，/health
 
-# 管理后台
+# 管理后台（Vite 开发服务器）
 cd frontend-nextjs && npm install && npm run dev          # :3000，/api 代理到 :8000
 
 # 组件
 cd widget && npm install && npm run dev                   # 打包 + 示例宿主页
 ```
 
+用内置组件与单页后台构建完整单二进制：
+
+```bash
+./scripts/build-release.sh      # 打包组件 + 单页后台，同步资源，产出 ./basjoo
+```
+
 提交前必跑：
 
 ```bash
+go vet ./...
+go test -race -count=1 ./...
 cd frontend-nextjs && npm run build && npm run typecheck && npm run test   # vitest
 cd widget && npm run build && npm run test
-cd backend && pytest
-npm run sync-widget        # 重新打包组件并复制到 backend/static/sdk.js
+npm run sync-widget        # 重新打包组件并复制到 internal/web/static/sdk.js
 npm run test:e2e           # 针对 dev profile 的 Playwright smoke
 ```
 
-`npm run sync-widget` 不能省：`widget/dist/basjoo-widget.min.js` 与 `backend/static/sdk.js` 必须逐字节一致，
+CLI 子命令：
+
+```bash
+basjoo serve           # 默认：启动 HTTP/HTTPS 服务
+basjoo migrate         # 应用 SQLite schema 与迁移
+basjoo bootstrap-env   # 准备项目 .env
+basjoo healthcheck     # 探测运行中服务的 /health
+basjoo version         # 打印构建版本
+```
+
+`npm run sync-widget` 不能省：`widget/dist/basjoo-widget.min.js` 与 `internal/web/static/sdk.js` 必须逐字节一致，
 `sdk.js` 永远不要手改。
 
 ## API 概览
@@ -309,50 +361,76 @@ npm run test:e2e           # 针对 dev profile 的 Playwright smoke
 - `GET /api/v1/admin/sessions/unanswered`、`POST …/unanswered/{message_id}:dismiss`、
   `POST /api/v1/admin/sessions/{id}/revise-answer`、`POST /api/v1/admin/qa/from-message/{message_id}`
 - `DELETE /api/v1/admin/visitors/{visitor_id}` —— 删除某个访客的会话、消息、线索与反馈
+- `GET /api/v1/ws/admin` —— 需认证的管理端 WebSocket 更新通道
 
 智能体维度的 `/api/v1/urls:*`、`/api/v1/files:*`、`/api/v1/index:*` 仍然能用，但都是保留一版的别名：它们
-通过 `agents.kb_id` 反查知识库，未绑定时返回 `409`。新接入请直接用知识库维度的路径。完整 schema 在
-`/openapi.json`。
+通过 `agents.kb_id` 反查知识库，未绑定时返回 `409`。新接入请直接用知识库维度的路径。服务端同时提供 `/docs`
+与一份最小 `/openapi.json`。
 
 ## 部署说明
 
 - Ubuntu/Debian 上走 `install-deploy.sh`，它内部调用 `deploy.sh`。`docker-compose.yml` 是唯一的 Compose
-  入口，分 `dev` / `prod` 两个 profile，并固定了项目名，所以第二个 checkout 不会造出第二套空数据卷。
-- `nginx` 在容器内监听 `:8080`（映射到宿主机 `:80`），只有当 `./ssl` 下存在可读的 `cert.pem` / `key.pem`
-  时才开 `:443`。生成的 vhost 里 `client_max_body_size` 为 12 MB（既没设 `SERVER_DOMAIN` 也没证书时用镜像
-  自带的兜底配置，是 50 MB），超限请求因此拿到 JSON 报错而不是 nginx 的 HTML 页。
-- 持久化卷：`backend-data` → `/app/data`（SQLite 数据库、密钥文件、上传的知识库文件）、`qdrant-data`、
-  `redis-data`、`local-embed-cache`。`docker compose down -v` 会把四个都删掉。
+  入口，分 `prod`（默认）、`dev`、`test`、`qdrant`、`browser`、`local-embed` profile，并固定了项目名
+  （`name: basjoo`），所以第二个 checkout 不会造出第二套空数据卷。
+- `prod` profile 是单个容器（`basjoo`），监听 `${HTTP_PORT:-80}` 与 `${HTTPS_PORT:-443}`（容器内端口为
+  `8000` 与 `8443`）。当 `./ssl` 下存在可读的 `fullchain.pem`（或 `cert.pem`）和 `key.pem`（或
+  `privkey.pem`）时，Go 服务端启用 TLS 并把 HTTP 跳转到 HTTPS（跳转地址使用 `PUBLIC_HTTPS_PORT`），同时
+  `/health` 保持可直接探测。没有证书时只跑 HTTP。
+- Go 服务端内置 gzip 压缩（对 SSE 与 WebSocket 升级自动绕过）以及安全响应头（`X-Content-Type-Options`、
+  `X-Frame-Options`、`Referrer-Policy`，TLS 下加 HSTS）。`SERVER_DOMAIN` 用于强制规范域名白名单。
+- 持久化卷：`backend-data` → `/app/data`（SQLite 数据库、`.secret_key`、`.encryption_key`、`.agent_id`、
+  上传的知识库文件、聊天附件）、`qdrant-data`（可选 Qdrant）、`local-embed-cache`（可选本地嵌入模型）。
+  `docker compose down -v` 会把它们都删掉。升级与迁移时务必保留 `backend-data`。
 - 只要 `backend-data` 还在，旧嵌入代码就继续有效：智能体 id 落在 `/app/data/.agent_id`，迁移机器时用
   `DEFAULT_AGENT_ID` 固定已知 id。搬之前至少备份 `/app/data/basjoo.db` 和 `/app/data/.agent_id`。
 - 后台访问地址与访客访问地址不同时，设 `PUBLIC_BASE_URL`；否则嵌入代码会回落到请求自身的 `Host`。
 - 新增第二个管理员要走超管 token（`POST /api/admin/users`）；自助注册只对第一个管理员开放，后台目前没有
   用户管理界面。
+- 浏览器 sidecar 是一个独立的 Go 进程（`cmd/basjoo-browser`，基于 `chromedp`）：首次渲染请求时才懒启动
+  Chromium，超过 `BROWSER_IDLE_TIMEOUT_SECONDS` 无请求后自动关闭，因此闲置时只占 Go 进程本身的内存。默认的
+  light 抓取路径完全不需要 Chromium。
 
 ## 已知限制
 
-- 单机设计：SQLite、单后端进程、进程内调度器。没有 Postgres / pgvector 分支可切。
+- 单机设计：SQLite、单个 Go 服务端进程、进程内调度器与限流。默认向量存储也在 SQLite 中；Qdrant 是可选项。
 - 一个知识库只能绑一个智能体（`agents.kb_id` 唯一），知识库不在智能体之间共享。
 - 角色（`super_admin`、`admin`、`support`）由 API 强制，后台暴露的是账号设置与智能体成员，不是完整的
   管理员增删改查。
 - 文档解析支持 `txt`、`md`、`html`、`pdf`、`docx`、`xlsx`；扫描版 PDF 没有 OCR。
 - 工作区配额限制的是智能体数量、定制问答条数、文本总量；URL 与文件计数报的 500 上限服务端并不强制，消息量只按访客每分钟限流，没有每日总额。
-- Webhook 是尽力而为：入队并退避重试，但长期失败的接收方只会出现在后端日志里，后台没有告警。
+- Webhook 是尽力而为：入队并退避重试，但长期失败的接收方只会出现在服务端日志里，后台没有告警。
 - 会话记录邮件需要配好 SMTP；没配时该路由返回 `503`，按钮会把原因显示出来。
 - `Agent.last_error_code` / `last_error_message` / `last_error_at` 三个字段目前没有任何写入方，后台也没有
-  消费方；服务商失败只会体现为兜底回复和后端日志，不会在控制台弹告警。
+  消费方；服务商失败只会体现为兜底回复和服务端日志，不会在控制台弹告警。
+- 可选的浏览器 sidecar 与 Qdrant profile 是额外容器，不属于默认单容器部署。
 
 ## 仓库结构
 
 | 路径 | 内容 |
 |---|---|
-| `backend/` | FastAPI 应用：`api/` 路由、`services/` 逻辑、`models.py`、`tests/` |
-| `frontend-nextjs/` | Vite 单页后台（`src/views`、`src/components`、`src/index.css` 设计令牌） |
-| `widget/` | 可嵌入组件源码、esbuild 产物、示例宿主页 |
-| `scrapling-service/` | 抓取微服务（crawl4ai + `curl_cffi`/readability 兜底），容器名 `basjoo-crawler` |
-| `nginx/` | `prod` profile 使用的反向代理 |
-| `tests/e2e/` | Playwright 用例（smoke、prod-like、组件跨域） |
-| `scripts/` | `sync-widget.sh`、`prod_stability_check.sh` |
+| `cmd/basjoo/` | 单二进制入口、CLI 子命令、端到端集成测试（`app_test.go`）与跨端契约测试（`contracts_test.go`） |
+| `cmd/basjoo-browser/` | 可选无头 Chromium sidecar（`chromedp`，空闲自动关闭） |
+| `internal/config/` | 环境变量与 `.env` 初始化配置 |
+| `internal/crypto/` | 兼容 Fernet 的 `enc:` 加密、bcrypt、JWT HS256、HMAC-SHA256 |
+| `internal/i18n/` | 中英双语（`zh-CN` / `en-US`）消息目录与语言解析 |
+| `internal/models/` | 常量、实体结构体、JSON DTO、归一化辅助 |
+| `internal/db/` | 纯 Go SQLite 驱动（`modernc.org/sqlite`）、schema、幂等迁移、初始化 |
+| `internal/vector/` | SQLite 内置向量存储与可选 Qdrant REST 客户端 |
+| `internal/docparse/` | `txt`/`md`/`html`/`pdf`/`docx`/`xlsx` 解析、按 rune 切块、OpenAI 兼容 embedding 客户端 |
+| `internal/llm/` | 13 家 LLM 服务商、SSE 流式、重试与错误分类 |
+| `internal/crawler/` | 防 SSRF 的轻量 HTTP + Readability + HTML→Markdown 抓取、浏览器 sidecar 客户端、`TaskLock` |
+| `internal/middleware/` | 恢复、CORS、i18n、进程内限流、请求体大小限制、请求日志 |
+| `internal/ws/` | 进程内管理端 WebSocket 中枢 |
+| `internal/chat/` | 营业时间、会话状态机、垃圾信息防护、回答质量、访客身份、流程、关键词回落 |
+| `internal/ops/` | 留资、会话记录邮件（SMTP）、签名 Webhook、结果归类、数据看板/CSV |
+| `internal/kb/` | 知识库生命周期、文档处理、检索、问答、URL 入库/整站抓取、附件、示例数据初始化 |
+| `internal/api/` | 完整 HTTP/SSE/WebSocket REST API（`/api/admin/*`、`/api/v1/*`、`/health`、`/sdk.js`、`/basjoo-logo.png`、`/widget-demo`） |
+| `internal/scheduler/` | 7 个后台维护与投递循环 |
+| `internal/web/` | `go:embed` 静态资源/单页后台处理、gzip、安全响应头、`SERVER_DOMAIN` 域名守卫、TLS 与 HTTPS 跳转 |
+| `frontend-nextjs/` | Vite + React 18 单页后台（`src/views`、`src/components`、`src/index.css` 设计令牌） |
+| `widget/` | 可嵌入 TypeScript 聊天组件（`npm run sync-widget` 把 `widget/dist/basjoo-widget.min.js` 复制到 `internal/web/static/sdk.js`） |
+| `scripts/` | `sync-widget.sh`、`build-release.sh`、`prod_stability_check.sh` |
+| `tests/e2e/` | Playwright 用例（smoke、prod-like、组件跨域）与跨域测试宿主配置 |
 | `resource/screenshots/` | 这两份 README 用到的图片 |
 
 `AGENTS.md` 详细记录了架构契约（知识库作用域、SSE watchdog、设计令牌），改动这些区域的代码前先读它。
@@ -363,13 +441,16 @@ npm run test:e2e           # 针对 dev profile 的 Playwright smoke
 
 ## 致谢
 
-- **[Qdrant](https://qdrant.tech/)** —— 每个知识库独立集合背后的向量检索。
-- **[crawl4ai](https://github.com/unclecode/crawl4ai)** —— 抓取服务里的无头渲染。
-- **[Scrapling](https://github.com/D4Vinci/Scrapling)** —— `scrapling-service/` 里保留的 `curl_cffi` /
-  readability 兜底提取。
-- **[Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference)** —— 自带的 CPU
+- **[Qdrant](https://qdrant.tech/)** —— 可选的向量检索后端，支撑每个知识库独立集合。
+- **[modernc.org/sqlite](https://modernc.org/sqlite)** —— 纯 Go SQLite 驱动，内置数据库与向量存储的基础。
+- **[chromedp](https://github.com/chromedp/chromedp)** —— 可选无头 Chromium sidecar 驱动。
+- **[go-readability](https://codeberg.org/readeck/go-readability)** 与
+  **[html-to-markdown](https://github.com/JohannesKaufmann/html-to-markdown)** —— 内置抓取器的轻量提取与
+  Markdown 转换。
+- **[Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference)** —— 可选的 CPU
   embedding 服务。
-- **[FastAPI](https://fastapi.tiangolo.com/)** 与 **[Vite](https://vite.dev/)** —— 后端与后台工具链。
+- **[Go](https://go.dev/)**、**[Vite](https://vite.dev/)** 与 **[React](https://react.dev/)** —— 服务端与
+  后台工具链。
 
 ## Star 趋势
 

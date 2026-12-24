@@ -4,13 +4,11 @@
 
 <p align="center">
 <a href="https://www.docker.com/"><img src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white" alt="Docker"></a>
-<a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI"></a>
+<a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-00ADD8?logo=go&logoColor=white" alt="Go"></a>
+<a href="https://www.sqlite.org/"><img src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white" alt="SQLite"></a>
 <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white" alt="Vite"></a>
 <a href="https://react.dev/"><img src="https://img.shields.io/badge/React_18-61DAFB?logo=react&logoColor=black" alt="React 18"></a>
-<a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white" alt="Python"></a>
 <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript"></a>
-<a href="https://www.sqlite.org/"><img src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white" alt="SQLite"></a>
-<a href="https://qdrant.tech/"><img src="https://img.shields.io/badge/Qdrant-Vector_Search-DC244C" alt="Qdrant"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
 </p>
 
@@ -27,22 +25,27 @@ curl -fsSL https://raw.githubusercontent.com/haoyiyin/basjoo/main/install-deploy
 ```
 
 One command on a fresh **Ubuntu / Debian** host: installs Docker if missing, clones the repo, starts the
-`prod` profile, waits for the health checks and prints the console URL. The first account you register
-becomes the workspace super administrator. Already-cloned checkout? `sudo sh install-deploy.sh` in it.
+`prod` profile (a single `basjoo` container), waits for the health checks and prints the console URL. The
+first account you register becomes the workspace super administrator. Already-cloned checkout?
+`sudo sh install-deploy.sh` in it.
 
-Other distributions work too — **if Docker Engine with the Compose plugin, `git` and `python3` are already
+Other distributions work too — **if Docker Engine with the Compose plugin, `git` and `curl` are already
 installed**, the script skips package setup and deploys; otherwise it stops and tells you what to install.
-Prefer to drive Compose yourself? See [Docker Compose by hand](#docker-compose-by-hand).
+No Python runtime is required on the host. Prefer to drive Compose yourself? See
+[Docker Compose by hand](#docker-compose-by-hand).
 
-- **FastAPI backend** (`backend/`) — agents, knowledge bases, RAG retrieval, SSE chat, curated Q&A, leads, analytics, webhooks, auth, schedulers
+- **Single-binary Go server** (`cmd/basjoo`) — embeds the built Vite SPA (`internal/web/spa/`) and widget SDK
+  (`internal/web/static/sdk.js`) via `go:embed`; serves HTTP/HTTPS, gzip, security headers, SSE chat,
+  REST APIs, the admin WebSocket hub, SQLite persistence, built-in vector search and background schedulers
 - **Vite SPA console** (`frontend-nextjs/` — the directory name is left over from the former Next.js app)
-- **Embeddable chat widget** (`widget/`) — one `<script>` tag, talks to the backend over HTTP + SSE
-- **Retrieval stack** — Qdrant for vectors, SQLite for application data, Redis for rate limiting, and a
-  crawl4ai fetcher container (`basjoo-crawler`) that renders pages in a headless browser
+- **Embeddable chat widget** (`widget/`) — one `<script>` tag, talks to the server over HTTP + SSE
+- **Optional infrastructure profiles** — Qdrant (`--profile qdrant`, `VECTOR_BACKEND=qdrant`), a Go
+  headless-Chromium sidecar (`--profile browser`, `CRAWLER_MODE=browser` or `auto`), and a self-hosted TEI
+  embedding container (`--profile local-embed`). Redis is not required and not started.
 
 Everything runs under Docker Compose. No external SaaS is required: LLM inference is delegated to whichever
-provider you configure, and a fresh install ships a **local embedding container**, so the knowledge base
-works before you own any API key. **No GPU is needed.**
+provider you configure, the default retrieval stack is SQLite-only, and the optional `local-embed` profile
+lets the knowledge base work before you own any embedding API key. **No GPU is needed.**
 
 ## Features
 
@@ -161,9 +164,9 @@ git clone https://github.com/haoyiyin/basjoo.git
 cd basjoo
 cp .env.example .env        # optional — every value has a working default
 
-docker compose --profile prod up -d     # nginx on :80 (:443 when ./ssl holds a cert)
+docker compose --profile prod up -d     # single basjoo container on :80 (:443 when ./ssl holds a cert)
 # or, with hot reload:
-docker compose --profile dev up --watch # frontend :3000, backend :8000
+docker compose --profile dev up --watch # Vite console :3000, Go server :8000
 ```
 
 Then open the console and register the first admin:
@@ -175,58 +178,82 @@ Add a provider key under **Playground → AI Settings** (or set `DEEPSEEK_API_KE
 the bundled example agent becomes usable — or leave the key empty and curate keyword Q&A pairs to try the
 scripted keyword path instead.
 
+Optional infrastructure is opt-in through explicit Compose profiles:
+
+```bash
+docker compose --profile qdrant up -d --build       # set VECTOR_BACKEND=qdrant
+docker compose --profile browser up -d --build      # set CRAWLER_MODE=browser (or auto)
+docker compose --profile local-embed up -d          # self-hosted TEI embedding container
+```
+
 ### Default ports
 
 | Service | dev | prod |
 |---|---|---|
-| Admin console | `localhost:3000` | `localhost:80` (nginx) |
-| Backend API | `localhost:8000` | through nginx |
-| Qdrant | `127.0.0.1:6333` | internal only |
-| Redis | `127.0.0.1:6379` | internal only |
+| Admin console | `localhost:3000` | `localhost:80` (served by `basjoo`) |
+| Go API / embedded SPA | `localhost:8000` | `localhost:80` (same container) |
+| HTTPS (when certs exist in `./ssl`) | — | `localhost:443` |
+| Optional Qdrant (`--profile qdrant`) | `127.0.0.1:6333` | `127.0.0.1:6333` |
+| Optional browser sidecar (`--profile browser`) | internal `:8001` | internal `:8001` |
+| Optional local embedding (`--profile local-embed`) | internal `:80` | internal `:80` |
+
+The default production stack is **one container** (`basjoo`). Redis is neither required nor started.
 
 ## System requirements
 
-LLM inference is always an external API call. Embeddings can be external too, but the default stack runs the
-bundled `local-embed` container (CPU only, ~1.2 GB resident). The fetcher container renders pages in a
-headless Chromium: ≈380 MB resident after the first page, ≈425 MB with 8 pages in flight (the browser is
-shared across requests, so concurrency adds little). Its image is ≈2.1 GB.
+The default single-container production stack runs comfortably on a **1 vCPU / 512 MB–1 GB RAM VPS**:
+solution-wide idle memory is roughly 30–60 MB RSS, and SQLite plus the built-in vector store keep the
+footprint flat. No GPU is ever needed. Swap is not required, but 1–2 GB of swap still helps during in-place
+Docker builds of the Vite SPA.
+
+Optional profiles add their own memory only while started:
+
+- `--profile local-embed`: roughly 1–1.5 GB for the TEI embedding server (CPU only).
+- `--profile browser`: roughly 300–600 MB while Chromium is active; the sidecar shuts Chromium down after
+  `BROWSER_IDLE_TIMEOUT_SECONDS` (default `120`) and reclaims the memory.
+- `--profile qdrant`: adds the Qdrant process and its `qdrant-data` volume.
 
 | | Minimum | Recommended |
 |---|---|---|
-| CPU | 2 vCPU | 2–4 vCPU |
-| RAM | 4 GB | 8 GB |
-| Disk | 25 GB | 50 GB |
+| CPU | 1 vCPU | 2–4 vCPU |
+| RAM | 512 MB–1 GB | 2–4 GB |
+| Disk | 10 GB | 25 GB |
 | OS | Ubuntu 22.04+ / Debian 11+ | Ubuntu 22.04+ / Debian 12+ |
 | Docker | 20.10+ with the Compose plugin | latest |
 
-These figures are measured on our reference host, not enforced anywhere: `install-deploy.sh` only checks
-that the distro is Ubuntu- or Debian-derived, and no compose service declares a memory limit. The RAM figure
-already covers the embedding container. Its model
-(`ibm-granite/granite-embedding-97m-multilingual-r2`, ~400 MB) is downloaded once into the
-`local-embed-cache` volume; the stack stays usable during the download and the example agent is seeded on
-the next login. To use a hosted embedding API instead, create the KB with the `jina` / `siliconflow` /
-`custom` provider and stop the `local-embed` service.
+`install-deploy.sh` requires only Docker Engine (with the Compose plugin), `git` and `curl` — no Python 3
+installation. These figures are measured on our reference host, not enforced anywhere: `install-deploy.sh`
+only checks that the distro is Ubuntu- or Debian-derived, and no Compose service declares a memory limit.
+The optional local-embedding model (`ibm-granite/granite-embedding-97m-multilingual-r2`, ~400 MB) is
+downloaded once into the `local-embed-cache` volume; the rest of the stack stays usable during the download.
 
 ## How it works
 
 ```
-browser ──▶ widget / admin SPA
-                 │  HTTP + SSE
+browser ──▶ widget (sdk.js) / admin SPA (embedded in the Go binary)
+                 │  HTTP + SSE + WebSocket
                  ▼
-            nginx (prod) ──▶ FastAPI backend ──▶ Qdrant        (vectors, one collection per KB)
-                                  │        └──▶ SQLite        (agents, KBs, documents, sessions, leads)
-                                  ├──────────▶ Redis         (rate limits)
-                                  ├──────────▶ basjoo-crawler (crawl4ai, headless Chromium)
-                                  ├──────────▶ local-embed   (TEI, CPU embeddings)
-                                  └──────────▶ LLM provider  (OpenAI-compatible HTTP)
+        basjoo (single Go binary, cmd/basjoo)
+          ├── internal/web        embedded SPA + sdk.js, gzip, security headers,
+          │                       SERVER_DOMAIN guard, TLS + HTTP→HTTPS redirect
+          ├── internal/api        REST + SSE + WebSocket API
+          ├── internal/kb         KB lifecycle, ingestion, retrieval, Q&A, attachments
+          ├── internal/vector     SQLite float32 cosine (default) or Qdrant REST
+          ├── internal/crawler    HTTP + Readability + HTML→Markdown (default),
+          │                       optional headless-Chromium sidecar client
+          ├── internal/db         pure-Go SQLite (modernc.org/sqlite, WAL)
+          ├── internal/scheduler  7 background maintenance/delivery loops
+          └── external LLM / embedding APIs (or optional local-embed TEI)
 ```
 
 ### Knowledge bases
 
-`KnowledgeBase → KbDocument → KbChunk`, scoped by workspace. One Qdrant collection per KB (`kb_<12 hex>`,
-cosine distance), queried with a `kb_id` payload filter. Chunking defaults to 512 / 64 with embeddings upserted in
-batches of ≤100; retrieval takes `top_k × 2` candidates and post-filters by score. The effective similarity
-threshold is the request argument, else the agent's `similarity_threshold`, else the service default.
+`KnowledgeBase → KbDocument → KbChunk`, scoped by workspace. The default vector backend is the built-in
+SQLite store: float32 cosine similarity scanned and filtered by KB inside the same SQLite database. With
+`VECTOR_BACKEND=qdrant`, one Qdrant collection per KB (`kb_<12 hex>`, cosine distance) is queried with a
+`kb_id` payload filter. Chunking defaults to 512 / 64 with embeddings upserted in batches of ≤100; retrieval
+takes `top_k × 2` candidates and post-filters by score. The effective similarity threshold is the request
+argument, else the agent's `similarity_threshold`, else the service default.
 
 Binding is the only link between an agent and a KB: `PUT /api/v1/agents/{agent_id}/knowledge-base`. Because
 `agents.kb_id` is `UNIQUE`, at most one agent reads a given KB, and deleting an agent only clears the
@@ -243,7 +270,7 @@ never a silent mock answer — unless the agent opts into the scripted keyword p
 falls back to the restricted reply. Session ids are enumerable, so the public endpoints require the
 visitor's own `visitor_id` and answer `404 Session not found` for anyone else.
 
-One gate decides whether the bot speaks: `services/session_state.answer_gate` requires `status="active"`,
+One gate decides whether the bot speaks: `internal/chat` (`AnswerGate`) requires `status="active"`,
 `mode="ai"` **and** the agent's business hours to be open. Anything else still stores the visitor's message
 and answers nothing, reporting why in `done.no_answer_reason` (`taken_over`, `resolved`, `closed`, `paused`,
 `human` or `after_hours`). `after_hours` is the one case that leaves `mode` at `ai` and ships the operator's
@@ -291,37 +318,45 @@ stay disabled until the conversation has at least one real turn.
 
 ## Configuration
 
-Settings come from environment variables or `.env` (`pydantic-settings`). Every value below has a working
-default; `docker-compose.yml` sets the ones that differ between the `dev` and `prod` profiles.
+Settings come from environment variables or `.env` (loaded by `internal/config`). Every value below has a
+working default; `docker-compose.yml` sets the ones that differ between profiles.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | `sqlite:///./data/basjoo.db` | application data (SQLite only — there is no PostgreSQL path) |
-| `REDIS_URL` | `redis://redis:6379/0` | rate limiting |
-| `QDRANT_URL` | `http://localhost:6333` | vector store |
-| `QDRANT_API_KEY` | unset | key for a Qdrant that requires auth |
-| `SCRAPLING_SERVICE_URL` | `http://scrapling-service:8001` | fetcher service used by URL ingestion |
+| `DATABASE_URL` | `sqlite:///./data/basjoo.db` (`sqlite:////app/data/basjoo.db` in Compose) | application data (SQLite only) |
+| `VECTOR_BACKEND` | `sqlite` | `sqlite` built-in vector store, or `qdrant` (with `--profile qdrant`) |
+| `QDRANT_URL` / `QDRANT_API_KEY` / `QDRANT_TIMEOUT` | `http://qdrant:6333` / unset / `30` | optional Qdrant backend connection |
+| `CRAWLER_MODE` | `light` | `light` built-in HTTP fetcher + readability, `browser` sidecar only, or `auto` (sidecar when available, fall back to light) |
+| `SCRAPLING_SERVICE_URL` | `http://browser:8001` in Compose | browser sidecar URL; the name is kept for old deployments and existing configs |
+| `BROWSER_IDLE_TIMEOUT_SECONDS` / `BROWSER_MAX_CONCURRENT` | `120` / `2` | headless-Chromium sidecar idle auto-shutdown and concurrency |
 | `SECRET_KEY` / `SECRET_KEY_FILE` | generated → `/app/data/.secret_key` | JWT signing |
-| `ENCRYPTION_KEY` / `ENCRYPTION_KEY_FILE` | generated → `/app/data/.encryption_key` | encrypts provider keys, webhook secrets and identity secrets at rest |
-| `DEFAULT_AGENT_ID` | generated → `/app/data/.agent_id` | pins the default widget agent identity |
+| `ENCRYPTION_KEY` / `ENCRYPTION_KEY_FILE` | generated → `/app/data/.encryption_key` | encrypts provider keys, webhook secrets and identity secrets at rest (`enc:` Fernet-compatible) |
+| `DEFAULT_AGENT_ID` / `AGENT_ID_FILE` | generated → `/app/data/.agent_id` | pins the default widget agent identity |
 | `PUBLIC_BASE_URL` | unset | public origin used to build embed snippets and `/config:public`; unset means trust `X-Forwarded-Host`, then `Host` |
+| `SERVER_DOMAIN` | unset | canonical host allowlist; requests for other hosts get `421 Misdirected Request` (`/health` stays available) |
 | `ALLOWED_ORIGINS` | `*` in code, `*` in dev, empty in prod | CORS allowlist; empty means no cross-origin caller |
 | `CORS_ALLOW_NULL_ORIGIN` | `false` | accept `Origin: null` sandboxed iframes |
-| `TRUSTED_PROXY_IPS` | empty, `172.16.0.0/12` in compose | peers whose `X-Forwarded-For` / `X-Real-IP` are believed; empty keys every limiter on the socket peer |
+| `TRUSTED_PROXY_IPS` | empty | peers whose `X-Forwarded-For` / `X-Real-IP` are believed; empty keys every limiter on the socket peer |
 | `SSRF_PROTECTION_ENABLED` | `false` | block private/link-local resolutions of user-supplied URLs |
 | `LOCAL_EMBEDDING_BASE_URL` | `http://local-embed:80/v1` | endpoint used by `local` knowledge bases |
 | `LOCAL_EMBEDDING_MODEL` | `ibm-granite/granite-embedding-97m-multilingual-r2` | model served there |
-| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_BURST_SIZE` | `1000` / `200` | global limiter |
+| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_BURST_SIZE` | `1000` / `200` | global in-process limiter |
 | `LOGIN_RATE_LIMIT_MAX_ATTEMPTS` / `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `5` / `300` | failed-login limiter, per IP and per account |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` / `SMTP_USE_TLS` | empty / `587` / … / `true` | transcript email; unset host means the route answers `503` instead of failing a send |
-| `REQUIRE_SECRET_KEY` | unset, `true` in the `prod` compose service | refuse to boot with a generated secret (checked by the container entrypoint, not by the app) |
-| `SERVER_DOMAIN` | unset | nginx canonical host; anything else gets `444` |
-| `LOG_LEVEL` | `INFO` | |
-| `DEBIAN_MIRROR` | `http://deb.debian.org` | build-time apt mirror for the backend and crawler images; change it when a proxy mangles the default |
+| `REQUIRE_SECRET_KEY` | `false` | refuse to boot with a generated or insecure secret |
+| `HTTP_PORT` / `HTTPS_PORT` / `CONTAINER_HTTPS_PORT` | `80` / `443` / `8443` | host HTTP/HTTPS ports published by Compose and the container HTTPS port |
+| `PUBLIC_HTTPS_PORT` | `${HTTPS_PORT:-443}` | external HTTPS port written into HTTP→HTTPS redirects |
+| `LOG_LEVEL` | `INFO` | log verbosity |
+| `DEBIAN_MIRROR` | `http://deb.debian.org` | build-time apt mirror for the optional browser sidecar image; change it when a proxy mangles the default |
+
+Redis is no longer required: rate limiting, task locks and the admin WebSocket hub run in-process. Legacy
+`REDIS_URL` / cache variables are accepted only so an old `.env` still loads; no Redis container or volume
+is part of the stack.
 
 `SSRF_PROTECTION_ENABLED` is opt-in because a fake-ip / split-horizon resolver (sing-box, clash) maps public
 hosts into private ranges and would reject every fetch. Scheme, credential, empty-host, `localhost` and
-direct-IP-literal checks always run; the crawler service honours the same switch.
+direct-IP-literal checks always run in `internal/crawler/url_safety.go`; the optional browser sidecar honours
+the same switch.
 
 `DEFAULT_AGENT_ID` only pins the id — it does not recreate a deleted agent row. Restore the database volume,
 or set `CREATE_DEFAULT_AGENT_ON_BOOTSTRAP=true` for one boot.
@@ -329,28 +364,44 @@ or set `CREATE_DEFAULT_AGENT_ON_BOOTSTRAP=true` for one boot.
 ## Development
 
 ```bash
-# backend
-cd backend && python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt && python3 main.py        # :8000, /health
+# Go server (single binary)
+go run ./cmd/basjoo serve                                 # :8000, /health
 
-# admin console
+# admin console (Vite dev server)
 cd frontend-nextjs && npm install && npm run dev          # :3000, proxies /api to :8000
 
 # widget
 cd widget && npm install && npm run dev                   # bundle + example host
 ```
 
+Build the full single binary with the widget and SPA embedded:
+
+```bash
+./scripts/build-release.sh      # builds widget + SPA, syncs assets, produces ./basjoo
+```
+
 Verification before a PR:
 
 ```bash
+go vet ./...
+go test -race -count=1 ./...
 cd frontend-nextjs && npm run build && npm run typecheck && npm run test   # vitest
 cd widget && npm run build && npm run test
-cd backend && pytest
-npm run sync-widget        # rebuild the widget, copy it to backend/static/sdk.js
+npm run sync-widget        # rebuilds widget, copies to internal/web/static/sdk.js
 npm run test:e2e           # Playwright smoke suite against the dev profile
 ```
 
-`npm run sync-widget` matters: `widget/dist/basjoo-widget.min.js` and `backend/static/sdk.js` must stay
+CLI subcommands:
+
+```bash
+basjoo serve           # default: start the HTTP/HTTPS server
+basjoo migrate         # apply the SQLite schema and migrations
+basjoo bootstrap-env   # prepare a project .env
+basjoo healthcheck     # probe /health of a running server
+basjoo version         # print the build version
+```
+
+`npm run sync-widget` matters: `widget/dist/basjoo-widget.min.js` and `internal/web/static/sdk.js` must stay
 byte-identical, and `sdk.js` is never hand-edited.
 
 ## API surface
@@ -381,22 +432,30 @@ most:
 - `GET /api/v1/admin/sessions/unanswered`, `POST …/unanswered/{message_id}:dismiss`,
   `POST /api/v1/admin/sessions/{id}/revise-answer`, `POST /api/v1/admin/qa/from-message/{message_id}`
 - `DELETE /api/v1/admin/visitors/{visitor_id}` — one visitor's sessions, messages, leads and feedback
+- `GET /api/v1/ws/admin` — authenticated admin WebSocket updates
 
 The agent-scoped `/api/v1/urls:*`, `/api/v1/files:*` and `/api/v1/index:*` routes still resolve, but they are
 one-release aliases that look the KB up through `agents.kb_id` and answer `409` when the agent is unbound.
-New integrations should use the KB-scoped paths. The full schema is served at `/openapi.json`.
+New integrations should use the KB-scoped paths. The server also serves `/docs` and a minimal
+`/openapi.json`.
 
 ## Deployment notes
 
 - `install-deploy.sh` is the supported path on Ubuntu/Debian; `deploy.sh` is what it calls.
-  `docker-compose.yml` is the single Compose entrypoint, with `dev` and `prod` profiles and a pinned project
-  name so a second checkout does not create a second, empty set of volumes.
-- `nginx` listens on `:8080` inside the container (published as `:80`) and enables `:443` only when readable
-  `cert.pem` / `key.pem` exist under `./ssl`. `client_max_body_size` is 12 MB in the generated vhosts (50 MB in
-  the baked fallback config used when neither `SERVER_DOMAIN` nor certs are set), so oversized uploads get a
-  JSON error instead of an nginx HTML page.
-- Persistent volumes: `backend-data` → `/app/data` (SQLite database, secret keys, uploaded KB files),
-  `qdrant-data`, `redis-data`, `local-embed-cache`. `docker compose down -v` deletes all four.
+  `docker-compose.yml` is the single Compose entrypoint, with `prod` (default), `dev`, `test`, `qdrant`,
+  `browser` and `local-embed` profiles and a pinned project name (`name: basjoo`) so a second checkout does
+  not create a second, empty set of volumes.
+- The `prod` profile is one container (`basjoo`) listening on `${HTTP_PORT:-80}` and `${HTTPS_PORT:-443}`
+  (container ports `8000` and `8443`). If `./ssl` contains `fullchain.pem` (or `cert.pem`) and `key.pem` (or
+  `privkey.pem`), the Go server serves TLS and redirects HTTP to HTTPS (using `PUBLIC_HTTPS_PORT` for the
+  redirect authority), while `/health` stays reachable directly. Without certs the stack runs HTTP-only.
+- The Go server serves gzip compression for compressible responses and bypasses it automatically for SSE and
+  WebSocket upgrades; security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and
+  HSTS on TLS) are built in. `SERVER_DOMAIN` enforces a canonical host allowlist.
+- Persistent volumes: `backend-data` → `/app/data` (SQLite database, `.secret_key`, `.encryption_key`,
+  `.agent_id`, uploaded KB files, chat attachments), `qdrant-data` (optional Qdrant), `local-embed-cache`
+  (optional local embedding model). `docker compose down -v` deletes them. Preserve `backend-data` across
+  upgrades and moves.
 - Existing embeds keep working as long as `backend-data` survives: the agent id is persisted in
   `/app/data/.agent_id`, and `DEFAULT_AGENT_ID` pins a known id when you migrate hosts. Back up
   `/app/data/basjoo.db` and `/app/data/.agent_id` before moving.
@@ -404,11 +463,14 @@ New integrations should use the KB-scoped paths. The full schema is served at `/
   snippet falls back to the request's own `Host`.
 - Registering a second admin requires the super-admin token (`POST /api/admin/users`); self-registration is
   first-admin only, and the console has no user-management screen yet.
+- The browser sidecar is a separate Go process (`cmd/basjoo-browser`) using `chromedp`; it launches Chromium
+  lazily and shuts it down after `BROWSER_IDLE_TIMEOUT_SECONDS`, so an unused sidecar only costs the Go
+  process itself. The default light crawler needs no Chromium at all.
 
 ## Known limitations
 
-- Single-node by design: SQLite, one backend process, in-process schedulers. There is no Postgres or
-  pgvector code path to switch on.
+- Single-node by design: SQLite, one Go server process, in-process schedulers and rate limiting. The
+  default vector store is also SQLite; Qdrant is optional.
 - One agent per knowledge base (`agents.kb_id` is unique), so a KB is not shared between agents.
 - Roles (`super_admin`, `admin`, `support`) are enforced by the API; the console exposes account settings and
   per-agent membership, not full admin CRUD.
@@ -417,22 +479,40 @@ New integrations should use the KB-scoped paths. The full schema is served at `/
   counters report a fixed 500 the services never enforce, and message volume is limited per minute per
   visitor, not per day.
 - Webhooks are best-effort: queued and retried with backoff, but a permanently failing receiver shows up in
-  the backend log, not as a console alert.
+  the server log, not as a console alert.
 - Transcript email needs SMTP configured; without it the route answers `503` and the button reports it.
 - `Agent.last_error_code` / `last_error_message` / `last_error_at` are schema fields with no writer and no
-  UI yet; failures surface as the restricted reply and in the backend log, not as a console alert.
+  UI yet; failures surface as the restricted reply and in the server log, not as a console alert.
+- The optional browser sidecar and Qdrant profile are additional containers, not part of the single-container
+  default deployment.
 
 ## Project layout
 
 | Path | What lives there |
 |---|---|
-| `backend/` | FastAPI app: `api/` routers, `services/` logic, `models.py`, `tests/` |
-| `frontend-nextjs/` | Vite SPA console (`src/views`, `src/components`, `src/index.css` design tokens) |
-| `widget/` | embeddable widget source, esbuild bundles, example host page |
-| `scrapling-service/` | crawler microservice (crawl4ai + `curl_cffi`/readability fallback), container `basjoo-crawler` |
-| `nginx/` | reverse proxy used by the `prod` profile |
-| `tests/e2e/` | Playwright specs (smoke, prod-like, widget cross-origin) |
-| `scripts/` | `sync-widget.sh`, `prod_stability_check.sh` |
+| `cmd/basjoo/` | single-binary entrypoint, CLI subcommands, end-to-end integration (`app_test.go`) and cross-surface contract tests (`contracts_test.go`) |
+| `cmd/basjoo-browser/` | optional headless-Chromium sidecar (`chromedp`, idle auto-shutdown) |
+| `internal/config/` | environment and `.env` bootstrap configuration |
+| `internal/crypto/` | Fernet-compatible `enc:` encryption, bcrypt, JWT HS256, HMAC-SHA256 |
+| `internal/i18n/` | bilingual (`zh-CN` / `en-US`) message catalog and locale resolution |
+| `internal/models/` | constants, entity structs, JSON DTOs, normalization helpers |
+| `internal/db/` | pure-Go SQLite driver (`modernc.org/sqlite`), schema, idempotent migrations, bootstrap |
+| `internal/vector/` | SQLite built-in vector store and optional Qdrant REST client |
+| `internal/docparse/` | `txt`/`md`/`html`/`pdf`/`docx`/`xlsx` parser, rune chunker, OpenAI-compatible embedding client |
+| `internal/llm/` | 13 LLM providers, SSE streaming, retry/classification |
+| `internal/crawler/` | SSRF-safe lightweight HTTP + Readability + HTML→Markdown crawler, browser sidecar client, `TaskLock` |
+| `internal/middleware/` | recovery, CORS, i18n, in-process rate limiter, body size limit, request logger |
+| `internal/ws/` | in-process admin WebSocket hub |
+| `internal/chat/` | business hours, session state machine, spam guard, answer quality, visitor identity, procedures, keyword fallback |
+| `internal/ops/` | leads, transcript email (SMTP), signed webhooks, outcome classifier, analytics/CSV |
+| `internal/kb/` | KB lifecycle, document processor, retrieval, Q&A, URL ingestion/site crawl, attachments, example seeder |
+| `internal/api/` | full HTTP/SSE/WebSocket REST API (`/api/admin/*`, `/api/v1/*`, `/health`, `/sdk.js`, `/basjoo-logo.png`, `/widget-demo`) |
+| `internal/scheduler/` | 7 background maintenance and delivery loops |
+| `internal/web/` | `go:embed` static/SPA handler, gzip, security headers, `SERVER_DOMAIN` host guard, TLS and HTTPS redirect |
+| `frontend-nextjs/` | Vite + React 18 SPA console (`src/views`, `src/components`, `src/index.css` design tokens) |
+| `widget/` | embeddable TypeScript chat widget (`npm run sync-widget` copies `widget/dist/basjoo-widget.min.js` → `internal/web/static/sdk.js`) |
+| `scripts/` | `sync-widget.sh`, `build-release.sh`, `prod_stability_check.sh` |
+| `tests/e2e/` | Playwright specs (smoke, prod-like, widget cross-origin) and cross-origin test host configs |
 | `resource/screenshots/` | the images used by these READMEs |
 
 `AGENTS.md` documents the architecture contracts in depth (KB scoping, the SSE watchdog, the design tokens);
@@ -444,14 +524,17 @@ read it before changing code in those areas.
 
 ## Acknowledgements
 
-- **[Qdrant](https://qdrant.tech/)** — vector search behind the per-KB collections.
-- **[crawl4ai](https://github.com/unclecode/crawl4ai)** — headless rendering in the fetcher service.
-- **[Scrapling](https://github.com/D4Vinci/Scrapling)** — the `curl_cffi` / readability fallback extractor
-  still shipped in `scrapling-service/`.
-- **[Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference)** — the bundled CPU
+- **[Qdrant](https://qdrant.tech/)** — optional vector search backend behind the per-KB collections.
+- **[modernc.org/sqlite](https://modernc.org/sqlite)** — pure-Go SQLite driver behind the built-in database
+  and vector store.
+- **[chromedp](https://github.com/chromedp/chromedp)** — optional headless-Chromium sidecar driver.
+- **[go-readability](https://codeberg.org/readeck/go-readability)** and
+  **[html-to-markdown](https://github.com/JohannesKaufmann/html-to-markdown)** — lightweight extraction and
+  Markdown conversion in the built-in crawler.
+- **[Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference)** — the optional CPU
   embedding server.
-- **[FastAPI](https://fastapi.tiangolo.com/)** and **[Vite](https://vite.dev/)** — backend and console
-  toolchains.
+- **[Go](https://go.dev/)**, **[Vite](https://vite.dev/)** and **[React](https://react.dev/)** — server and
+  console toolchains.
 
 ## Star history
 
