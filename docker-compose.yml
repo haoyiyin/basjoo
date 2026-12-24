@@ -36,6 +36,7 @@ x-basjoo-env: &basjoo-env
   APP_NAME: "${APP_NAME:-Basjoo}"
   APP_PORT: "${APP_PORT:-8000}"
   HTTPS_PORT: "${CONTAINER_HTTPS_PORT:-8443}"
+  PUBLIC_HTTPS_PORT: "${HTTPS_PORT:-443}"
   SSL_DIR: "/app/ssl"
   SERVER_DOMAIN: "${SERVER_DOMAIN:-}"
   DATA_DIR: "/app/data"

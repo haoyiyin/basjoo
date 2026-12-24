@@ -114,7 +114,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		}
 		httpsServer := newServer(fmt.Sprintf(":%d", cfg.HTTPSPort), app.Handler, tlsConfig)
 		httpServer := newServer(fmt.Sprintf(":%d", cfg.AppPort),
-			web.HTTPSRedirectHandler(cfg.ServerDomain, cfg.HTTPSPort, app.Handler), nil)
+			web.HTTPSRedirectHandler(cfg.ServerDomain, resolveHTTPSRedirectPort(cfg), app.Handler), nil)
 		servers = append(servers, httpsServer, httpServer)
 		starters = append(starters,
 			func() error { return httpsServer.ListenAndServeTLS("", "") },
@@ -157,6 +157,16 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	shutdownCancel()
 	closeApp(app, logger)
 	return exitCode
+}
+
+// resolveHTTPSRedirectPort returns the external HTTPS port used in
+// HTTP-to-HTTPS redirect locations. PUBLIC_HTTPS_PORT lets a container bind
+// HTTPS_PORT=8443 while redirects point at the published host port (443).
+func resolveHTTPSRedirectPort(cfg *config.Config) int {
+	if cfg.PublicHTTPSPort > 0 {
+		return cfg.PublicHTTPSPort
+	}
+	return cfg.HTTPSPort
 }
 
 func closeApp(app *App, logger *log.Logger) {

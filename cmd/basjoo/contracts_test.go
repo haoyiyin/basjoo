@@ -9,6 +9,8 @@ import (
 	"testing"
 	"unicode"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/haoyiyin/basjoo/internal/models"
 	"github.com/haoyiyin/basjoo/internal/web"
 )
@@ -191,6 +193,78 @@ func widgetCodeTokens(line string) []string {
 	}
 	flush(len(line))
 	return tokens
+}
+
+func TestDockerComposeSlimContract(t *testing.T) {
+	root := repositoryRoot(t)
+	raw := string(readRepoFile(t, root, "docker-compose.yml"))
+
+	var compose struct {
+		Name     string `yaml:"name"`
+		Services map[string]struct {
+			Profiles []string `yaml:"profiles"`
+		} `yaml:"services"`
+		Volumes map[string]any `yaml:"volumes"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &compose); err != nil {
+		t.Fatalf("unmarshal docker-compose.yml: %v", err)
+	}
+	if compose.Name != "basjoo" {
+		t.Fatalf("compose name = %q, want basjoo", compose.Name)
+	}
+
+	requiredServices := []string{
+		"basjoo", "qdrant", "browser", "local-embed", "basjoo-dev", "frontend-dev",
+		"allowed-host", "blocked-host", "allowed-host-prod", "blocked-host-prod",
+	}
+	for _, name := range requiredServices {
+		if _, ok := compose.Services[name]; !ok {
+			t.Errorf("compose services missing required %q", name)
+		}
+	}
+	for _, name := range []string{"redis", "nginx", "frontend-prod", "backend-prod", "scrapling-service"} {
+		if _, ok := compose.Services[name]; ok {
+			t.Errorf("compose services still contains retired %q", name)
+		}
+	}
+
+	if !hasProfile(compose.Services["basjoo"].Profiles, "prod") {
+		t.Error("basjoo service must include profile prod")
+	}
+	for _, name := range []string{"qdrant", "browser", "local-embed", "allowed-host-prod", "blocked-host-prod"} {
+		svc, ok := compose.Services[name]
+		if !ok {
+			continue
+		}
+		if hasProfile(svc.Profiles, "prod") {
+			t.Errorf("%s service must not include profile prod", name)
+		}
+	}
+
+	if _, ok := compose.Volumes["backend-data"]; !ok {
+		t.Error("compose volumes missing backend-data")
+	}
+	if _, ok := compose.Volumes["redis-data"]; ok {
+		t.Error("compose volumes still contains retired redis-data")
+	}
+
+	for _, needle := range []string{
+		"PUBLIC_HTTPS_PORT", "SMTP_HOST", "LOGIN_RATE_LIMIT_MAX_ATTEMPTS",
+		"LOCAL_EMBEDDING_BASE_URL", "LOG_LEVEL",
+	} {
+		if !strings.Contains(raw, needle) {
+			t.Errorf("docker-compose.yml missing %q", needle)
+		}
+	}
+}
+
+func hasProfile(profiles []string, want string) bool {
+	for _, profile := range profiles {
+		if profile == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestStaticSDKPresenceContract(t *testing.T) {

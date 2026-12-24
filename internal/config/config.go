@@ -100,6 +100,7 @@ type Config struct {
 	AppName             string
 	AppPort             int
 	HTTPSPort           int
+	PublicHTTPSPort     int
 	SSLDir              string
 	ServerDomain        string
 	DataDir             string
@@ -214,12 +215,13 @@ func LoadFromEnv(getenv func(string) string, dotenvPath string) *Config {
 		PublicBaseURL:         get("PUBLIC_BASE_URL", ""),
 		TrustedProxyIPs:       get("TRUSTED_PROXY_IPS", ""),
 
-		AppName:      get("APP_NAME", "Basjoo"),
-		AppPort:      getInt(get, "APP_PORT", 8000),
-		HTTPSPort:    getInt(get, "HTTPS_PORT", 0),
-		SSLDir:       get("SSL_DIR", "/app/ssl"),
-		ServerDomain: get("SERVER_DOMAIN", ""),
-		DataDir:      get("DATA_DIR", "/app/data"),
+		AppName:         get("APP_NAME", "Basjoo"),
+		AppPort:         getInt(get, "APP_PORT", 8000),
+		HTTPSPort:       getInt(get, "HTTPS_PORT", 0),
+		PublicHTTPSPort: getInt(get, "PUBLIC_HTTPS_PORT", 0),
+		SSLDir:          get("SSL_DIR", "/app/ssl"),
+		ServerDomain:    get("SERVER_DOMAIN", ""),
+		DataDir:         get("DATA_DIR", "/app/data"),
 
 		DefaultRateLimit:            getInt(get, "DEFAULT_RATE_LIMIT", 100),
 		RateLimitPerMinute:          getInt(get, "RATE_LIMIT_PER_MINUTE", 1000),
