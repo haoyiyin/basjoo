@@ -13,8 +13,8 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
  * miss — no reachable service — rather than a product regression.
  *
  * The KB-create probe raises `400` with the bounded provider message
- * (`backend/api/v1/kb_endpoints.py::_probe_provider`), so an unreachable
- * service surfaces as an httpx transport error string. Only such a message is
+ * (`internal/api/kb_routes.go` probe), so an unreachable
+ * service surfaces as a transport error string. Only such a message is
  * treated as "provider unreachable"; auth, validation, 5xx, dimension and
  * no-vectors errors must fail the calling test.
  */

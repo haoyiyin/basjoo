@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1
+
+# Optional `--profile browser` sidecar: headless Chromium behind the Go
+# basjoo-browser process. Only started when CRAWLER_MODE needs a real browser.
+
+ARG GO_IMAGE=golang:alpine
+
+FROM ${GO_IMAGE} AS builder
+ENV GOTOOLCHAIN=auto CGO_ENABLED=0
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+RUN go build -trimpath -ldflags="-s -w" -o /out/basjoo-browser ./cmd/basjoo-browser
+
+FROM debian:bookworm-slim
+ARG DEBIAN_MIRROR=http://deb.debian.org
+RUN sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        chromium \
+        curl \
+        fonts-liberation \
+        fonts-noto-cjk \
+        libgbm1 \
+        libnss3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --shell /usr/sbin/nologin basjoo
+COPY --from=builder /out/basjoo-browser /usr/local/bin/basjoo-browser
+ENV HOME=/home/basjoo \
+    CHROME_PATH=/usr/bin/chromium \
+    CHROME_BIN=/usr/bin/chromium \
+    PORT=8001 \
+    BROWSER_IDLE_TIMEOUT_SECONDS=120 \
+    BROWSER_MAX_CONCURRENT=2
+USER basjoo
+EXPOSE 8001
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD curl -fsS http://127.0.0.1:8001/health || exit 1
+ENTRYPOINT ["/usr/local/bin/basjoo-browser"]

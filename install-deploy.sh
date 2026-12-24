@@ -101,7 +101,7 @@ detect_platform() {
 			log "Non-Debian system (${PRETTY_NAME:-${ID:-unknown}}) with Docker already installed — skipping package setup"
 			return 0
 		fi
-		fail "Automatic install supports Ubuntu and Debian. On ${PRETTY_NAME:-${ID:-this system}}, install Docker Engine with the Compose plugin and git + python3 yourself, then re-run this script."
+		fail "Automatic install supports Ubuntu and Debian. On ${PRETTY_NAME:-${ID:-this system}}, install Docker Engine with the Compose plugin and git + curl yourself, then re-run this script."
 	fi
 }
 
@@ -118,7 +118,7 @@ apt_install() {
 ensure_base_dependencies() {
 	# Non-Debian hosts have no package manager here, so just require the tools.
 	if [ -z "$APT_CMD" ]; then
-		for cmd in git python3; do
+		for cmd in git curl; do
 			have_cmd "$cmd" || fail "$cmd is required but missing. Install it with your distribution's package manager and re-run."
 		done
 		return 0
@@ -128,7 +128,7 @@ ensure_base_dependencies() {
 	# working toolchain must not be blocked by a broken apt mirror — that is a
 	# common state behind corporate proxies and in offline/air-gapped setups.
 	missing=
-	for cmd in git python3 curl; do
+	for cmd in git curl; do
 		have_cmd "$cmd" || missing="$missing $cmd"
 	done
 	for pkg in ca-certificates; do
@@ -332,52 +332,35 @@ http_get() {
 }
 
 show_failure_logs() {
-	log "Recent backend logs"
-	$DOCKER_BIN compose --project-directory "$BASJOO_DIR" --profile prod logs --tail=100 backend-prod || true
-	log "Recent frontend logs"
-	$DOCKER_BIN compose --project-directory "$BASJOO_DIR" --profile prod logs --tail=100 frontend-prod || true
-	log "Recent nginx logs"
-	$DOCKER_BIN compose --project-directory "$BASJOO_DIR" --profile prod logs --tail=100 nginx || true
+	log "Recent basjoo logs"
+	$DOCKER_BIN compose --project-directory "$BASJOO_DIR" --profile prod logs --tail=100 basjoo || true
 }
 
 verify_deployment() {
-	log "Waiting for container health checks"
-	wait_for_container basjoo-redis healthy 120 || {
+	log "Waiting for basjoo container health check"
+	wait_for_container basjoo healthy 180 || {
 		show_failure_logs
-		fail "Redis did not become healthy in time."
-	}
-	wait_for_container basjoo-qdrant healthy 120 || {
-		show_failure_logs
-		fail "Qdrant did not become healthy in time."
-	}
-	wait_for_container basjoo-backend healthy 180 || {
-		show_failure_logs
-		fail "Backend did not become healthy in time."
-	}
-	wait_for_container basjoo-frontend healthy 180 || {
-		show_failure_logs
-		fail "Frontend did not become healthy in time."
-	}
-	wait_for_container basjoo-nginx running 120 || {
-		show_failure_logs
-		fail "nginx did not enter the running state in time."
+		fail "basjoo container did not become healthy in time."
 	}
 
 	log "Checking production stack status"
 	$DOCKER_BIN compose --project-directory "$BASJOO_DIR" --profile prod ps
 
 	server_domain=$(read_env_value SERVER_DOMAIN "$BASJOO_DIR/.env")
+	http_port=$(read_env_value HTTP_PORT "$BASJOO_DIR/.env")
+	[ -n "$http_port" ] || http_port=80
+	health_url="http://127.0.0.1:${http_port}/health"
 	if [ -n "$server_domain" ]; then
-		log "Checking /health through nginx with Host: $server_domain"
-		http_get "http://127.0.0.1/health" "$server_domain" || {
+		log "Checking /health on basjoo with Host: $server_domain"
+		http_get "$health_url" "$server_domain" || {
 			show_failure_logs
-			fail "Health check through nginx failed for SERVER_DOMAIN=$server_domain."
+			fail "Health check on basjoo failed for SERVER_DOMAIN=$server_domain."
 		}
 	else
-		log "Checking /health through nginx"
-		http_get "http://127.0.0.1/health" || {
+		log "Checking /health on basjoo"
+		http_get "$health_url" || {
 			show_failure_logs
-			fail "Health check through nginx failed."
+			fail "Health check on basjoo failed."
 		}
 	fi
 }
@@ -421,7 +404,7 @@ print_summary() {
 	printf '%s\n' '  3. Configure your AI agents and API keys'
 	printf '%s\n' ''
 	printf 'Status command: %s\n' "$DOCKER_BIN compose --project-directory $BASJOO_DIR --profile prod ps"
-	printf 'Log command: %s\n' "$DOCKER_BIN compose --project-directory $BASJOO_DIR --profile prod logs -f backend-prod nginx"
+	printf 'Log command: %s\n' "$DOCKER_BIN compose --project-directory $BASJOO_DIR --profile prod logs -f basjoo"
 
 	# Best-effort auto-open in background (skip if BASJOO_AUTO_OPEN=0 or placeholder URL)
 	if [ "${BASJOO_AUTO_OPEN:-1}" != "0" ] && [ "$admin_url" != "http://<server-ip-or-domain>" ]; then

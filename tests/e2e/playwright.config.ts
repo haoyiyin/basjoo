@@ -5,7 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
  *
  * Two primary project modes:
  * - 'smoke': Fast functional E2E against dev environment (localhost:3000)
- * - 'prod-like': Production-approximate E2E via nginx (localhost:80/443)
+ * - 'prod-like': Production-approximate E2E against the single `basjoo`
+ *   container (localhost:80/443, or the configured HTTP_PORT)
  *
  * Environment variables:
  * - BASE_URL: Admin dashboard URL (default: http://localhost:3000)
@@ -69,10 +70,10 @@ export default defineConfig({
 				viewport: { width: 1280, height: 720 },
 			},
 		},
-		// Production-approximate E2E via nginx (runs all specs via nginx)
+		// Production-approximate E2E against the single `basjoo` container (runs all specs)
 		{
 			name: "prod-like",
-			timeout: 60_000, // Increase from default 30s for nginx proxy latency
+			timeout: 60_000, // Increase from default 30s for production-like stack latency
 			use: {
 				...devices["Desktop Chrome"],
 				baseURL: process.env.BASE_URL || "http://localhost",
