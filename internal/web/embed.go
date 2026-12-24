@@ -213,6 +213,26 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.serveSPA(w, r, urlPath)
 }
 
+// ReadStaticAsset reads one bare static-asset filename, preferring
+// staticDir on disk when supplied and otherwise the embedded static assets.
+// Names containing a path separator or traversal segment are rejected.
+func ReadStaticAsset(name, staticDir string) ([]byte, string, error) {
+	if strings.TrimSpace(name) == "" || name == "." || name == ".." ||
+		strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return nil, "", fmt.Errorf("invalid static asset name: %q", name)
+	}
+	if staticDir != "" {
+		if data, err := os.ReadFile(filepath.Join(staticDir, name)); err == nil {
+			return data, contentTypeForPath(name), nil
+		}
+	}
+	data, err := fs.ReadFile(subFS(embeddedStatic, "static"), name)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, contentTypeForPath(name), nil
+}
+
 func (h *webHandler) serveStatic(w http.ResponseWriter, r *http.Request, name, contentType, cacheControl string, cors bool) {
 	data, err := h.readStatic(name)
 	if err != nil {
