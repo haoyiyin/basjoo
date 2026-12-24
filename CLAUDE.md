@@ -4,39 +4,80 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repo layout
 
-- `frontend-nextjs/` is the active admin/dashboard frontend. Treat the older `frontend/` directory as legacy/reference only.
-- `backend/` is a FastAPI app with SQLite persistence, Redis-backed rate limiting/cache fallbacks, and self-KB retrieval/indexing (Qdrant).
-- `widget/` builds the embeddable chat widget SDK that talks to the backend streaming chat endpoints.
-- `nginx/` contains the reverse-proxy config used in Docker deployments.
-- `scrapling-service/` is a standalone FastAPI microservice that renders pages with an in-process crawl4ai headless Chromium (`crawl4ai==0.9.5`, one shared `AsyncWebCrawler` for the process) and extracts `fit_markdown`/`raw_markdown` for RAG. The original path (`curl_cffi` TLS-impersonated Chrome 120, `httpx` fallback, `readability-lxml`) is kept and used whenever the browser cannot start. The backend talks to it via HTTP on port 8001 (internal Docker network); the `POST /fetch` + `POST /discover` contract is unchanged.
-- `docker-compose.yml` is the primary local/dev/prod orchestration entrypoint.
+- `cmd/basjoo/` — the single-binary Go server entrypoint. `main.go` owns CLI subcommands (`serve`,
+  `migrate`, `bootstrap-env`, `healthcheck`, `version`); `app.go` wires the full application.
+  `app_test.go` holds end-to-end integration tests and `contracts_test.go` pins cross-surface contracts.
+- `cmd/basjoo-browser/` — optional headless-Chromium sidecar (`chromedp`, lazy launch, idle auto-shutdown).
+- `internal/config/` — environment and `.env` loading/bootstrap.
+- `internal/crypto/` — Fernet-compatible `enc:` encryption, bcrypt, JWT HS256, HMAC-SHA256.
+- `internal/i18n/` — bilingual (`zh-CN` / `en-US`) backend message catalog and locale resolution.
+- `internal/models/` — shared constants, SQLite entity structs, JSON DTOs, normalization.
+- `internal/db/` — pure-Go SQLite (`modernc.org/sqlite`), schema, idempotent migrations, bootstrap.
+- `internal/vector/` — built-in SQLite float32 cosine store (default) and optional Qdrant REST client.
+- `internal/docparse/` — `txt`/`md`/`html`/`pdf`/`docx`/`xlsx` parser, rune chunker, embedding client.
+- `internal/llm/` — 13 LLM providers, SSE streaming, retry/error classification.
+- `internal/crawler/` — SSRF-safe light HTTP + Readability + HTML→Markdown crawler, browser sidecar
+  client, `TaskLock`, and `url_safety.go` (SSRF/DNS rules).
+- `internal/middleware/` — recovery, CORS, i18n, in-process rate limiter, body-size limit, logging, client IP.
+- `internal/ws/` — in-process admin WebSocket hub.
+- `internal/chat/` — business hours, session state machine/answer gate, spam guard, answer quality,
+  visitor identity, procedures, keyword fallback.
+- `internal/ops/` — leads, transcript email (SMTP), signed webhooks, outcome classifier, analytics/CSV.
+- `internal/kb/` — KB lifecycle, document processor, retrieval, Q&A, URL ingestion/site crawl,
+  attachments, example seeder.
+- `internal/api/` — HTTP/SSE/WebSocket REST API (`/api/admin/*`, `/api/v1/*`, `/health`, static routes).
+- `internal/scheduler/` — 7 background maintenance/delivery loops.
+- `internal/web/` — `go:embed` static/SPA handler, gzip, security headers, `SERVER_DOMAIN` host guard,
+  TLS config and HTTP→HTTPS redirect.
+- `frontend-nextjs/` — Vite + React 18 admin SPA (directory name kept for historical compatibility).
+- `widget/` — embeddable TypeScript chat widget; `npm run sync-widget` copies
+  `widget/dist/basjoo-widget.min.js` → `internal/web/static/sdk.js`.
+- `scripts/` — `sync-widget.sh`, `build-release.sh`, `prod_stability_check.sh`.
+- `tests/` — Playwright E2E suite and cross-origin host-page configs.
+- `docker-compose.yml` — pinned `name: basjoo`, persistent `backend-data` volume, slim profiles.
 
 ## Common commands
 
-### Docker compose
+### Go server
 
-- Start development stack: `docker compose --profile dev up -d`
-- Start production-style stack: `docker compose --profile prod up -d`
-- Rebuild a service: `docker compose --profile dev up -d --build backend-dev frontend-dev`
-- Rebuild scrapling service: `docker compose --profile dev up -d --build scrapling-service`
-- Follow logs: `docker compose logs -f backend-dev frontend-dev nginx`
-- Watch mode (auto-rebuild on file changes): `docker compose --profile dev up --watch`
+- Run locally: `go run ./cmd/basjoo serve` (listens on `:8000`, `/health`)
+- Build the full single binary (widget + SPA + Go embed): `./scripts/build-release.sh`
+- Vet: `go vet ./...`
+- Test all packages (race detector): `go test -race -count=1 ./...`
+- Targeted tests: `go test ./internal/api/`, `go test ./internal/kb/`, `go test ./cmd/basjoo/...`
+- Single test: `go test ./internal/api/ -run TestName`
+- CLI subcommands: `go run ./cmd/basjoo migrate|bootstrap-env|healthcheck|version`
+- Health check: `curl http://localhost:8000/health`
+
+### Docker Compose
+
+- Production (default profile, single `basjoo` container): `docker compose --profile prod up -d --build`
+- Development (Go `:8000` + Vite `:3000` + test hosts): `docker compose --profile dev up -d`
+- Watch mode: `docker compose --profile dev up --watch`
+- Optional Qdrant: `docker compose --profile qdrant up -d --build` (`VECTOR_BACKEND=qdrant`)
+- Optional browser sidecar: `docker compose --profile browser up -d --build` (`CRAWLER_MODE=browser|auto`)
+- Optional local embeddings: `docker compose --profile local-embed up -d`
+- Cross-origin test hosts: `docker compose --profile test up -d`
+- Logs: `docker compose logs -f basjoo` (dev: `basjoo-dev frontend-dev`)
 
 ### One-command production install (Ubuntu/Debian)
 
-- Blank server deploy: `curl -fsSL https://raw.githubusercontent.com/haoyiyin/basjoo/main/install-deploy.sh | sudo sh`
-- Local repo deploy: `sudo sh install-deploy.sh`
-- Supported systems: Ubuntu and Debian. The script auto-installs Docker/Compose, clones/syncs the repo, and deploys the production profile.
-- Persistent volumes are preserved; `install-deploy.sh` does not remove `backend-data`, `redis-data`, or `qdrant-data`.
+- Blank server: `curl -fsSL https://raw.githubusercontent.com/haoyiyin/basjoo/main/install-deploy.sh | sudo sh`
+- Local checkout: `sudo sh install-deploy.sh`
+- Requires only Docker Engine + Compose plugin, `git` and `curl` (no Python 3).
+- Persistent volumes are preserved (`backend-data`, plus optional `qdrant-data`, `local-embed-cache`).
+- `docker-compose.yml` pins `name: basjoo`; do not remove it and do not add `name:` to a volume. Without
+  the pin a second checkout creates a second empty `backend-data` volume and looks like every admin account
+  was lost. The `backend-data` volume name is part of the upgrade contract; keep it.
 
 ### Frontend (`frontend-nextjs/`)
 
 - Install deps: `npm install`
-- Start dev server: `npm run dev` (Vite on :3000, proxies `/api`, `/sdk.js`, `/widget-demo`, `/basjoo-logo.png`, `/health` to `BACKEND_PROXY_TARGET`)
-- Build: `npm run build` (runs `tsc --noEmit` first)
-- Preview the production bundle locally: `npm run preview`
+- Dev server: `npm run dev` (Vite on `:3000`, proxies `/api`, `/sdk.js`, `/widget-demo`, `/basjoo-logo.png`,
+  `/health` to `BACKEND_PROXY_TARGET`)
+- Build: `npm run build` (runs `tsc --noEmit` then Vite build)
 - Type-check: `npm run typecheck`
-- Run tests: `npm run test`
+- Tests: `npm run test` (Vitest, `maxWorkers: 1` — keep it serial)
 
 There is no `npm run lint` and no `npm run start` in this package.
 
@@ -44,110 +85,160 @@ There is no `npm run lint` and no `npm run start` in this package.
 
 - Install deps: `npm install`
 - Dev bundle/example server: `npm run dev`
-- Build distributables: `npm run build` (typecheck + dev + prod bundles)
-- Dev-only build: `npm run build:dev` (unminified ESM, `dist/basjoo-widget.js`)
-- Prod-only build: `npm run build:prod` (minified IIFE, `dist/basjoo-widget.min.js`)
+- Build distributables: `npm run build` (typecheck + ESM + minified IIFE)
 - Type-check: `npm run typecheck`
-- Run tests: `npm run test`
+- Tests: `npm run test`
+- Sync into Go static assets: `npm run sync-widget` (root; rebuilds and copies to
+  `internal/web/static/sdk.js`)
 
-### Root-level E2E tests (Playwright)
+### Root-level E2E (Playwright)
 
-- Smoke tests (dev): `npm run test:e2e` -- auto-starts docker compose --profile dev
-- Prod-like E2E: `npm run test:e2e:prod` -- requires docker compose --profile prod up -d first
+- Smoke (dev): `npm run test:e2e` (auto-starts the dev profile)
+- Prod-like: `npm run test:e2e:prod` (requires `docker compose --profile prod up -d` first)
 - All projects: `npm run test:e2e:all`
 - Widget cross-origin: `npm run test:e2e:widget`
 
-### Backend (`backend/`)
-
-- Install deps: `python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt`
-- Run app locally: `python3 main.py`
-- Run all tests: `pytest`
-- Run one test file: `pytest tests/test_api.py`
-- Run one test: `pytest tests/test_api.py::test_name`
-- Test discovery is configured by `backend/pytest.ini` (`tests/`, `test_*.py`, `Test*`, `test_*`)
-- Health check while developing locally: `curl http://localhost:8000/health`
-
 ## Architecture
 
-### Backend request flow
+### Single-binary server
 
-- `backend/main.py` creates the FastAPI app, mounts auth plus `/api/v1` routers, configures CORS/i18n/rate limiting, and starts schedulers/Redis in non-test mode.
-- CORS behavior is intentionally split between Starlette `CORSMiddleware` for normal requests and `apply_cors_headers()` from `backend/middleware/rate_limit.py` for early responses such as rate-limit/413 paths. Keep those in sync via the shared helper; do not add ad-hoc CORS header logic elsewhere.
-- `Origin: null` is only allowed when `cors_allow_null_origin` is explicitly enabled in config; missing `Origin` headers should not receive wildcard CORS.
-- `backend/config.py` centralizes settings. Secrets can come from env vars or on-disk key files; missing/insecure `SECRET_KEY` values are auto-generated and persisted. The default widget agent ID is also persisted to `/app/data/.agent_id`, and can be overridden with `DEFAULT_AGENT_ID`.
-- `backend/database.py` sets up the async SQLAlchemy engine/sessionmaker and initializes default workspace/agent data using the configured persistent default agent ID.
-- `backend/models.py` is the system-of-record schema: workspace/agent config, URL knowledge sources, uploaded files, chat sessions/messages, quotas, index jobs, and admin users.
+- `cmd/basjoo/app.go` (`BuildApp`) wires DB, crypto, vector store, crawler, KB services, API server,
+  WebSocket hub, scheduler manager and the `internal/web` handler.
+- `internal/web` embeds the built SPA (`internal/web/spa/`) and static assets (`internal/web/static/`:
+  `sdk.js`, `basjoo-logo.png`, `widget-demo.html`) with `go:embed`. It provides gzip compression
+  (auto-bypassed for SSE/WebSocket and small responses), security headers, optional `SERVER_DOMAIN`
+  host guard, and optional TLS + HTTP→HTTPS redirect when certs exist under `./ssl/`
+  (`fullchain.pem`/`cert.pem` + `key.pem`/`privkey.pem`). There is no standalone reverse-proxy container.
+- `internal/config` reads environment variables and `.env`. Secrets (`SECRET_KEY`, `ENCRYPTION_KEY`,
+  `DEFAULT_AGENT_ID`) can be generated and persisted under `/app/data/`; `REQUIRE_SECRET_KEY` rejects
+  generated/insecure values at boot.
+- `internal/db` uses `modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`, WAL mode) and is compatible with
+  existing `basjoo.db` schemas and Fernet `enc:` keys. SQLite is the only application database.
+- `internal/vector` selects the vector backend: `VECTOR_BACKEND=sqlite` (default) uses the built-in
+  SQLite float32 cosine store; `qdrant` uses the optional REST client.
+- `internal/crawler` defaults to `CRAWLER_MODE=light`: built-in HTTP fetch + Readability +
+  HTML→Markdown, no Chromium needed. `CRAWLER_MODE=browser|auto` can call the optional Go sidecar via
+  `SCRAPLING_SERVICE_URL` (default `http://browser:8001`); the sidecar shuts Chromium down after
+  `BROWSER_IDLE_TIMEOUT_SECONDS` (default `120`).
+- `internal/middleware` provides in-process rate limiting, request body limits, CORS and client-IP
+  handling; `internal/ws` provides the admin WebSocket hub — Redis is not required and is not started by
+  Compose. Legacy `REDIS_URL` variables are accepted only so old `.env` files still load.
 
-### Chat, RAG, and indexing
+### Knowledge bases, chat and operations
 
-- Main chat APIs live in `backend/api/v1/endpoints.py`. They handle admin config APIs, public chat APIs, SSE streaming, session creation, quota checks, widget origin whitelist checks, and source normalization.
-- Document ingestion is via `backend/api/v1/kb_document_endpoints.py` (self-KB, tenant-scoped). URL and file upload endpoints have been removed; use the KB document pipeline instead.
-  - **URL fetch pipeline**: `create_urls` → DB record (status="pending") → `background_tasks.add_task(fetch_url_task)` → Scrapling fetch → DB update (status="success") → content updated. Self-KB handles indexing via document pipeline.
-- Index management is via the self-KB system (`kb_document_endpoints.py`). Legacy index endpoints have been removed.
-  - `force=False` (default): only re-ingests URLs where `is_indexed == False`. `force=True`: re-ingests all URLs with `status == "success"`.
-- Retrieval/storage logic is in `backend/services/kb_retrieval_service.py`, `backend/services/kb_service.py`, `backend/services/qdrant_service.py`, `backend/services/kb_document_processor.py`, `backend/services/document_parser.py`, and `backend/services/llm_service.py`.
-- **Self-KB integration**: `backend/services/kb_service.py` + `backend/services/qdrant_service.py` manage per-tenant Qdrant collections. `backend/services/kb_document_processor.py` handles document parsing, chunking, and embedding via OpenAI-compatible APIs.
-  - `/v3/documents` for raw text uses **form data** (`data=data`), not JSON. `collection_ids` and `metadata` must be JSON-encoded strings within form fields. Sending plain JSON will return 422.
-  - `/v3/documents` returns 409 Conflict when the same content already exists. The existing document ID is embedded in the error message text (e.g. `Document <uuid> already exists`). `ingest_text` and `ingest_file` both handle 409 by extracting the ID, deleting the old document, and retrying.
-  - `/v3/retrieval/search` uses **JSON body** (`json=payload`). Hybrid search requires `use_hybrid_search: true` in `search_settings` — without it, the `hybrid_settings` weights are silently ignored.
-  - Collection IDs are cached in a module-level `_collection_cache` dict — never persisted, scoped to the process lifetime.
-- **KB scoring**: The self-KB uses Qdrant similarity search. Scores vary by embedding model. The `similarity_threshold` filter defaults to 0.01.
-  - Frontend slider: 0-100% maps to 0.00-0.10 internally via `display/1000 = internal`. Default: 10% (0.01).
-- **LLM vs embedding distinction**: `backend/services/llm_service.py` is the *chat-completion* provider abstraction (OpenAI, Google, DeepSeek, etc.). Embeddings are managed by the self-KB via OpenAI-compatible embedding APIs (Jina, SiliconFlow, custom).
-- URL safety/SSRF checks are centralized in `backend/services/url_safety.py` and reused by both schema validation and scraper fetch/discovery flows. The resolved-IP half is behind `SSRF_PROTECTION_ENABLED` (default **off**, because fake-ip/ULA proxy resolvers give public sites private addresses and the rule then rejects every fetch); with it on, SSRF protection blocks loopback, private, link-local, multicast, and unspecified addresses, plus direct IP literals and embedded credentials. The IANA benchmarking range `198.18.0.0/15` (RFC 2544) is explicitly whitelisted because Python's `ipaddress` incorrectly classifies it as `is_private`. `scrapling-service/main.py` carries its own copy of the check and reads the same env var; because the crawl4ai browser runs in-process there is no second SSRF layer, so that check runs before every navigation and before every redirect the light path follows.
-- Task concurrency for fetch/rebuild operations is guarded by the shared task lock service used by the URL and index endpoints.
+- KB stack (`internal/kb`, `internal/vector`, `internal/docparse`):
+  - `KnowledgeBase → KbDocument → KbChunk`, scoped by workspace. A KB exists independently of any agent;
+    `agents.kb_id` is a nullable UNIQUE pointer. Binding is the only link via
+    `PUT /api/v1/agents/{agent_id}/knowledge-base`; deleting an agent clears the pointer and leaves the KB,
+    documents, chunks and `URLSource` rows intact.
+  - Sources (URLs, files) belong to the KB. `knowledge_bases.embedding_dimension` is measured with a real
+    embedding call at creation time. Chunk defaults are 512 / 64; embeddings upsert in batches of ≤100;
+    retrieval takes `top_k × 2`, score-filters, then caps at `top_k`. Effective threshold is explicit arg >
+    `agent.similarity_threshold` > service default.
+  - `internal/crawler/url_safety.go` centralizes URL/SSRF checks; `SSRF_PROTECTION_ENABLED` defaults to
+    `false` (fake-ip/ULA resolvers reject every real fetch), while scheme/credential/empty-host/localhost/
+    direct-IP-literal checks always run.
+  - `TaskLock` keys URL/index/crawl work by `kb_id`. Legacy agent-scoped `/api/v1/urls:*`, `/files:*`,
+    `/index:*` routes remain one-release aliases that resolve through `agents.kb_id` (409 if unbound).
+- Chat (`internal/api`, `internal/chat`):
+  - `POST /api/v1/chat/stream` splits a short DB phase from a no-DB streaming phase. SSE events are
+    `sources`, `content`, `thinking_done`, `done`, `error`. Provider failure falls back to the restricted
+    reply unless `fallback_mode="keyword"`; keyless requests use the keyword path or return
+    `400 API_KEY_MISSING`.
+  - The answer gate (`internal/chat`) requires `status="active"`, `mode="ai"` and open business hours.
+    Public session routes enforce the owning `visitor_id` (`404 Session not found` otherwise).
+  - Keyword fallback (`internal/chat/keyword.go`) is stdlib-only: normalized whole-token or ≥2-char
+    substring matching, capped at 20 keywords × 40 chars; includes `POST …/qa-items:match`. Scripted turns
+    carry `mode="scripted"` + `matched_by="keyword"`; misses are `scripted` with `matched_by=NULL`.
+  - Attachments stay outside the KB (`internal/kb/attachment_service.go`); parsed text enters the prompt
+    as a labelled untrusted block capped at 10000 chars. Visitor-side close (`session:end`) sets
+    `closed_by="visitor"`; thumbs write to `chat_messages.rating`; macros are workspace-scoped.
+- `internal/ops` owns leads, transcript SMTP email, signed webhooks, outcome classification and analytics/CSV.
+- `internal/scheduler` starts 7 loops in non-test mode (URL auto-fetch, history cleanup, session
+  auto-close, soft-deleted agent purge, webhook delivery, document processing, outcome classifier).
 
-### Frontend structure
+### Frontend and widget
 
-- The Vite SPA uses react-router 7 with the route table in `frontend-nextjs/src/App.tsx`; the former Next.js `app/` route groups are gone, and the directory name `frontend-nextjs/` is a leftover.
-- Most page logic is delegated into `frontend-nextjs/src/views/`; shared UI/components live in `frontend-nextjs/src/components/`.
-- `frontend-nextjs/src/context/AuthContext.tsx` stores admin auth state in `localStorage` and powers `RequireAuth`-guarded dashboard routes.
-- `frontend-nextjs/src/services/api.ts` is the main frontend API client. It handles bearer auth, locale propagation, and SSE parsing for `/api/v1/chat/stream`.
-
-### Widget structure
-
-- `widget/src/BasjooWidget.tsx` is a self-contained embeddable widget implementation bundled with esbuild.
-- The widget auto-detects `apiBase`, streams chat via SSE, persists visitor/session IDs in `localStorage`, and polls for human-takeover replies.
-- Backend `/sdk.js`, `/basjoo-logo.png`, and widget demo routes are served directly from `backend/main.py`.
+- `frontend-nextjs/src/App.tsx` holds the react-router 7 route table; views live in `src/views/`, shared
+  components in `src/components/`, hooks in `src/hooks/`, and the API/SSE client in `src/services/api.ts`.
+- Design system lives in `frontend-nextjs/src/index.css` (tokens + primitives). Contract suites
+  `tests/unit/designTokens.test.ts` and `tests/unit/mobileLayout.test.tsx` must stay green. TypeScript/React
+  uses tabs, explicit types, no `any`. Key UI conventions: five workspace nav entries (`/`, `/agents`,
+  `/leads`, `/knowledge-bases`, `/settings/account`), warm single-accent palette (`#F9CA02`, light is the
+  shipped default), 3px accent rail as the one active treatment, no glass/gradients/literal colours in
+  `.tsx`, machine strings in `mono`, numeric columns `.is-numeric`, 375px no-overflow and ≥44px tap targets.
+- `widget/src/BasjooWidget.tsx` is bundled with esbuild; it auto-detects `apiBase` from its script tag,
+  persists visitor/session in `localStorage`, streams chat over SSE, polls `/api/v1/chat/messages` every 3s
+  for human-takeover replies, and implements the additive #70–#75 surfaces (thumbs, attachments, prechat +
+  disclosure, visitor menu). Never hand-edit `internal/web/static/sdk.js`; always use `npm run sync-widget`.
+- Shared event/message details: `POST /api/v1/chat/stream` SSE events are `sources`, `content`,
+  `thinking_done`, `done`, `error`; `done.mode` is `ai | human | scripted | rate_limited`.
 
 ### Deployment notes
 
-- `docker-compose.yml` defines shared Redis/Qdrant plus separate dev/prod backend/frontend services. Persistence is SQLite only (`backend-data` volume); there is no PostgreSQL service.
-- `install-deploy.sh` is the one-command production installer for Ubuntu/Debian. It wraps `deploy.sh` and handles Docker/Compose installation, repo clone/sync, and post-deploy health checks.
-- The active frontend container is `frontend-nextjs`; compose and nginx configs route traffic to that app, not the legacy frontend.
-- Nginx should allow bodies larger than the backend guard: `nginx/conf.d/default.conf` sets `client_max_body_size 12m` so oversized requests reach FastAPI and return JSON 413 responses.
-- Optional HTTPS is enabled by `nginx/docker-entrypoint.sh` only when readable cert/key files exist in `./ssl`; otherwise the stack stays in HTTP-only mode.
-- When HTTPS is enabled, nginx redirects HTTP requests to HTTPS automatically.
-- `SERVER_DOMAIN` can be passed to nginx to enforce a canonical host: matching hostnames are served, direct IP/other-host access is dropped with nginx 444, and `/health` stays available for probes.
-
-## Testing notes
-
-- Backend tests use `backend/tests/conftest.py` to force `BASJOO_TEST_MODE=1`, create isolated SQLite DBs under `backend/.pytest_dbs/`, and monkeypatch LLM integrations for most API tests.
-- Use the existing `client` fixture for authenticated admin API tests and `public_client` for unauthenticated/public-route coverage instead of building ad-hoc `AsyncClient` fixtures in individual test files.
-- To test actual self-KB integration, run against the Docker dev stack with Qdrant.
-- Run tests locally via venv (not system python): `source venv/bin/activate && python3 -m pytest tests/ --ignore=tests/integration/`. The `--ignore` is needed because `tests/integration/test_service_clients.py` imports an unavailable module.
-- If a test depends on real Redis hostnames, the fixtures auto-fallback between container hostnames and localhost.
-
-## Environment and configuration
-
-The backend reads settings from environment variables and `.env` via `pydantic-settings`. Key variables:
-
-- `DATABASE_URL`, `REDIS_URL`, `QDRANT_URL`
-- `SECRET_KEY` / `SECRET_KEY_FILE` — auto-generated and persisted if missing
-- `DEFAULT_AGENT_ID` — persisted to `/app/data/.agent_id` for widget embed stability
-- `ENCRYPTION_KEY` / `ENCRYPTION_KEY_FILE` — Fernet key for stored provider API keys; auto-generated if missing
-- `JINA_API_KEY`, `DEEPSEEK_API_KEY`
-- `ALLOWED_ORIGINS`, `ALLOWED_METHODS`, `ALLOWED_HEADERS`
-- `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_BURST_SIZE`
-- `LOG_LEVEL`, `SERVER_DOMAIN`
-- `REQUIRE_SECRET_KEY` — set `true` in production to reject insecure secret keys
-- `cors_allow_null_origin` — boolean, default `false`; controls `Origin: null` CORS behavior
-
-Default dev ports: Frontend `3000`, Backend `8000`, Qdrant `6333`, Redis `6379`.
+- `Dockerfile` builds the widget + Vite SPA + Go binary in stages and produces a minimal Alpine runtime; the
+  default `prod` profile is one container (`basjoo`) on `${HTTP_PORT:-80}` / `${HTTPS_PORT:-443}`
+  (container ports `8000` / `8443`; `PUBLIC_HTTPS_PORT=${HTTPS_PORT:-443}` is used for HTTPS redirects).
+- Optional profiles: `qdrant`, `browser`, `local-embed`; `test` only runs cross-origin host pages.
+- TLS is enabled automatically when readable cert/key files exist under `./ssl/`; `/health` stays available
+  for probes. `SERVER_DOMAIN` restricts allowed hosts (other hosts get 421) and is used for canonical redirects.
+- Legacy names kept for compatibility: `backend-data` volume (`/app/data`) and `SCRAPLING_SERVICE_URL` env var.
+  Do not rename these casually.
+- `PUBLIC_BASE_URL` should be set when the console host differs from the visitor host; otherwise embed code
+  falls back to request headers.
 
 ## Security model
 
-- **SSRF protection** (`SSRF_PROTECTION_ENABLED`, default **off**): `backend/services/url_safety.py` validates all user-provided URLs and, with the switch on, blocks hostnames resolving into private/link-local/metadata space. The IANA benchmarking range `198.18.0.0/15` is explicitly whitelisted (Python misclassifies it as `is_private`). DNS results are cached (512-entry LRU). Off by default because fake-ip/ULA resolvers (sing-box, clash) resolve public sites into private space and the resolved-IP rule then rejects every real fetch. Scheme, embedded credentials, empty host, `localhost` and direct IP literals are rejected in both modes; `scrapling-service` mirrors that split, reads the same env var, and is the only SSRF gate on the in-process crawl4ai path.
-- **Widget origin whitelist**: Public chat routes enforce a per-agent origin whitelist; admin users bypass it for testing.
-- **CORS policy**: Early responses (429, 413) apply CORS through `apply_cors_headers()` in `backend/middleware/rate_limit.py`. `Origin: null` only gets wildcard CORS when `cors_allow_null_origin` is enabled. Missing `Origin` headers get no CORS.
-- **Task concurrency**: Shared `TaskLock` prevents conflicting rebuild/fetch operations on the same agent.
+- **SSRF**: all user-supplied URLs go through `internal/crawler/url_safety.go` (DNS checks cached).
+  `SSRF_PROTECTION_ENABLED` is a switch (default off because fake-ip/ULA resolvers would reject every real
+  fetch). Scheme, embedded credentials, empty host, `localhost` and direct-IP-literal checks always run.
+  The optional browser sidecar mirrors the same switch and validates redirects.
+- **CORS**: `ALLOWED_ORIGINS` controls allowed origins; `Origin: null` only gets wildcard CORS when
+  `CORS_ALLOW_NULL_ORIGIN=true`; a missing `Origin` never gets a wildcard. Early responses (rate-limit/413)
+  must go through the shared CORS helper, not ad-hoc headers.
+- **Client IP**: `get_request_client_ip()` believes `X-Forwarded-For` / `X-Real-IP` only when the socket
+  peer is in `TRUSTED_PROXY_IPS` (empty = trust nothing) and walks the chain from the right. The Go server
+  serves directly by default, so Compose leaves it empty unless a reverse proxy is in front.
+- **Login limiter**: read-only check; only failures are recorded, against `login:ip:<ip>` and
+  `login:acct:<sha256(email)>`. Wrong email and wrong password return one generic 401.
+- **Widget origin whitelist** is enforced on public chat routes. `SERVER_DOMAIN` guards hosts. TLS
+  certificates and generated key files live under `/app/data` or `./ssl` and must never be committed.
+
+## Testing notes
+
+- Go tests use isolated temporary SQLite databases (`t.TempDir()`), `BASJOO_TEST_MODE=1` where relevant,
+  and fake/mock LLM/embedding providers; most tests need no external services. Shared test helpers live in
+  package `*_test.go` files (`internal/api`, `internal/kb`, `cmd/basjoo`).
+- `cmd/basjoo/contracts_test.go` pins cross-surface contracts: message length 1000 across Go models, widget
+  and console; widget palette `#F9CA02` across widget/console theme files; static asset presence. Keep
+  these green when touching UI/limits.
+- Frontend tests are Vitest serial (`maxWorkers: 1`) because many tests mock globals. Run
+  `npm run build && npm run typecheck && npm run test` before claiming frontend work done.
+- Localization: frontend strings live in `frontend-nextjs/src/locales/{zh-CN,en-US}/*.json`; backend
+  localized messages live in `internal/i18n/i18n.go`. Add matching strings in both locales.
+- E2E specs must not call the blocking `POST /api/v1/chat` with a live provider (a first token can take
+  ~60s and kill the 30s per-test timeout). Use `POST /api/v1/chat/stream` and read the SSE body; reserve
+  blocking calls for mocked providers.
+- Docker changes: rebuild via `docker compose --profile prod up -d --build` or the relevant profile.
+- For bugs reproduce first; for features plan first. Major changes need code review.
+
+## Environment and configuration
+
+Key variables (all have defaults; Compose sets profile-specific values):
+
+- `DATABASE_URL`, `VECTOR_BACKEND`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_TIMEOUT`
+- `CRAWLER_MODE`, `SCRAPLING_SERVICE_URL`, `BROWSER_IDLE_TIMEOUT_SECONDS`, `BROWSER_MAX_CONCURRENT`,
+  `SCRAPING_TIMEOUT_SECONDS`, `SSRF_PROTECTION_ENABLED`
+- `SECRET_KEY` / `SECRET_KEY_FILE`, `ENCRYPTION_KEY` / `ENCRYPTION_KEY_FILE`,
+  `DEFAULT_AGENT_ID` / `AGENT_ID_FILE`, `REQUIRE_SECRET_KEY`
+- `APP_PORT`, `HTTPS_PORT`, `HTTP_PORT`, `CONTAINER_HTTPS_PORT`, `PUBLIC_HTTPS_PORT`, `SSL_DIR`,
+  `DATA_DIR`, `SERVER_DOMAIN`, `PUBLIC_BASE_URL`
+- `ALLOWED_ORIGINS`, `ALLOWED_METHODS`, `ALLOWED_HEADERS`, `CORS_ALLOW_NULL_ORIGIN`, `TRUSTED_PROXY_IPS`
+- `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_BURST_SIZE`, `LOGIN_RATE_LIMIT_MAX_ATTEMPTS`,
+  `LOGIN_RATE_LIMIT_WINDOW_SECONDS`
+- `LOCAL_EMBEDDING_BASE_URL`, `LOCAL_EMBEDDING_MODEL`, `JINA_API_KEY`, `SILICONFLOW_API_KEY`,
+  `DEEPSEEK_API_KEY`
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_TLS`
+- `LOG_LEVEL`, `DEBIAN_MIRROR`
+
+Default dev ports: Console `3000`, Go server `8000`; prod single container `80` (and `443` with certs).
