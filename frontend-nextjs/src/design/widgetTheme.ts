@@ -5,7 +5,7 @@
  *
  * This is the widget's mirror of `frontend-nextjs/src/index.css`, copied into
  * the SPA package because the SPA's dev container and production image do not
- * contain `widget/`. `backend/tests/test_widget_palette.py` asserts this file
+ * contain `widget/`. `cmd/basjoo/contracts_test.go` asserts this file
  * is byte-identical to the source apart from this header, so the preview and
  * the shipped widget cannot drift.
  */

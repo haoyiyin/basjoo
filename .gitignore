@@ -34,18 +34,14 @@ venv/
 env/
 ENV/
 .venv
-backend/venv/
-backend/.venv/
 
 # 数据库文件
 *.db
 *.sqlite
 *.sqlite3
 data/
-backend/data/
 
 # FAISS索引文件（运行时生成）
-backend/faiss_indexes/
 *.faiss
 *.pkl
 
@@ -53,7 +49,6 @@ backend/faiss_indexes/
 *.log
 logs/
 *.log.*
-backend/logs/
 
 # Node.js / Frontend
 node_modules/
@@ -64,6 +59,14 @@ pnpm-debug.log*
 lerna-debug.log*
 
 # 构建产物
+# 编译生成的嵌入式 SPA 文件（保留占位文件）
+internal/web/spa/*
+!internal/web/spa/.gitkeep
+
+# 根目录 Go 编译产物
+/basjoo
+/basjoo-browser
+
 dist/
 dist-ssr/
 *.local
@@ -98,9 +101,6 @@ coverage/
 .coverage
 htmlcov/
 
-# Pytest upload artifacts (generated test files)
-backend/.pytest_uploads/
-
 # 类型检查
 .mypy_cache/
 .dmypy.json
@@ -108,10 +108,7 @@ dmypy.json
 *.tsbuildinfo
 
 # Docker
-.dockerignore
 !frontend-nextjs/.dockerignore
-!scrapling-service/.dockerignore
-!backend/.dockerignore
 docker-compose.override.yml
 ssl/
 
@@ -144,21 +141,10 @@ init_test.py
 *_new.py
 *_new_*.py
 
-# 保留后端正式测试套件
-!backend/tests/test_*.py
-!backend/tests/*_test.py
-!backend/tests/init_test.py
-
 # OS生成的文件
 .Spotlight-V100
 .Trashes
 ehthumbs.db
-
-# Playwright 浏览器与缓存（本地开发产生）
-backend/.playwright/
-backend/.cache/
-backend/.config/
-backend/.pki/
 
 # E2E 测试结果与产物
 test-results/

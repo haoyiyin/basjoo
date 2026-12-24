@@ -1,8 +1,24 @@
 # ============================================
-# Basjoo Docker Compose 配置
-# 使用 Profile 区分环境：
-#   - 生产: docker compose --profile prod up -d
-#   - 开发: docker compose --profile dev up -d
+# Basjoo Docker Compose configuration
+#
+# Default production stack is a SINGLE Go container (`basjoo`) with the
+# embedded Vite SPA, widget SDK, SQLite vector store, in-process rate limiter
+# and WebSocket hub, plus TLS and gzip. Optional infrastructure lives behind
+# explicit profiles:
+#   - prod:       single `basjoo` container (default)
+#   - dev:        Go dev container + Vite dev server + cross-origin test hosts
+#   - test:       production cross-origin host pages (never started in prod)
+#   - qdrant:     optional Qdrant vector backend (`VECTOR_BACKEND=qdrant`)
+#   - browser:    optional headless Chromium sidecar (`CRAWLER_MODE=browser`)
+#   - local-embed: optional self-hosted TEI embedding provider
+#
+# Examples:
+#   docker compose --profile prod up -d --build
+#   docker compose --profile qdrant up -d --build
+#   docker compose --profile browser up -d --build
+#   docker compose --profile local-embed up -d --build
+#   docker compose --profile dev up -d
+#   docker compose --profile test up -d
 # ============================================
 
 # Pinned on purpose. Without it the project name comes from the checkout
@@ -14,28 +30,112 @@
 
 name: basjoo
 
+# Shared application environment. Every documented app variable is forwarded
+# here so the `basjoo` service and the `basjoo-dev` service stay in lockstep.
+x-basjoo-env: &basjoo-env
+  APP_NAME: "${APP_NAME:-Basjoo}"
+  APP_PORT: "${APP_PORT:-8000}"
+  HTTPS_PORT: "${CONTAINER_HTTPS_PORT:-8443}"
+  PUBLIC_HTTPS_PORT: "${HTTPS_PORT:-443}"
+  SSL_DIR: "/app/ssl"
+  SERVER_DOMAIN: "${SERVER_DOMAIN:-}"
+  DATA_DIR: "/app/data"
+  DATABASE_URL: "${DATABASE_URL:-sqlite:////app/data/basjoo.db}"
+
+  VECTOR_BACKEND: "${VECTOR_BACKEND:-sqlite}"
+  QDRANT_URL: "${QDRANT_URL:-http://qdrant:6333}"
+  QDRANT_API_KEY: "${QDRANT_API_KEY:-}"
+  QDRANT_TIMEOUT: "${QDRANT_TIMEOUT:-30}"
+
+  CRAWLER_MODE: "${CRAWLER_MODE:-light}"
+  SCRAPLING_SERVICE_URL: "${SCRAPLING_SERVICE_URL:-http://browser:8001}"
+  SCRAPING_PROVIDER: "${SCRAPING_PROVIDER:-local}"
+  CLOUD_SCRAPING_API_URL: "${CLOUD_SCRAPING_API_URL:-}"
+  CLOUD_SCRAPING_API_KEY: "${CLOUD_SCRAPING_API_KEY:-}"
+  SCRAPING_TIMEOUT_SECONDS: "${SCRAPING_TIMEOUT_SECONDS:-30}"
+  SCRAPING_FALLBACK_TO_CLOUD: "${SCRAPING_FALLBACK_TO_CLOUD:-false}"
+  SSRF_PROTECTION_ENABLED: "${SSRF_PROTECTION_ENABLED:-false}"
+
+  SECRET_KEY: "${SECRET_KEY:-}"
+  SECRET_KEY_FILE: "${SECRET_KEY_FILE:-/app/data/.secret_key}"
+  REQUIRE_SECRET_KEY: "${REQUIRE_SECRET_KEY:-false}"
+  ENCRYPTION_KEY: "${ENCRYPTION_KEY:-}"
+  ENCRYPTION_KEY_FILE: "${ENCRYPTION_KEY_FILE:-/app/data/.encryption_key}"
+  DEFAULT_AGENT_ID: "${DEFAULT_AGENT_ID:-}"
+  AGENT_ID_FILE: "${AGENT_ID_FILE:-/app/data/.agent_id}"
+  CREATE_DEFAULT_AGENT_ON_BOOTSTRAP: "${CREATE_DEFAULT_AGENT_ON_BOOTSTRAP:-false}"
+  ALGORITHM: "${ALGORITHM:-HS256}"
+  ACCESS_TOKEN_EXPIRE_MINUTES: "${ACCESS_TOKEN_EXPIRE_MINUTES:-1440}"
+
+  ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-*}"
+  ALLOWED_METHODS: "${ALLOWED_METHODS:-GET,POST,PUT,DELETE,OPTIONS}"
+  ALLOWED_HEADERS: "${ALLOWED_HEADERS:-Content-Type,Authorization,X-Requested-With,Accept}"
+  CORS_ALLOW_NULL_ORIGIN: "${CORS_ALLOW_NULL_ORIGIN:-false}"
+  PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+  TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS:-}"
+
+  DEFAULT_RATE_LIMIT: "${DEFAULT_RATE_LIMIT:-100}"
+  RATE_LIMIT_PER_MINUTE: "${RATE_LIMIT_PER_MINUTE:-1000}"
+  RATE_LIMIT_BURST_SIZE: "${RATE_LIMIT_BURST_SIZE:-200}"
+  LOGIN_RATE_LIMIT_MAX_ATTEMPTS: "${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-5}"
+  LOGIN_RATE_LIMIT_WINDOW_SECONDS: "${LOGIN_RATE_LIMIT_WINDOW_SECONDS:-300}"
+
+  LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+
+  DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+  JINA_API_KEY: "${JINA_API_KEY:-}"
+  SILICONFLOW_API_KEY: "${SILICONFLOW_API_KEY:-}"
+  JINA_EMBEDDING_API_BASE: "${JINA_EMBEDDING_API_BASE:-https://api.jina.ai/v1}"
+  LOCAL_EMBEDDING_BASE_URL: "${LOCAL_EMBEDDING_BASE_URL:-http://local-embed:80/v1}"
+  LOCAL_EMBEDDING_MODEL: "${LOCAL_EMBEDDING_MODEL:-ibm-granite/granite-embedding-97m-multilingual-r2}"
+
+  SMTP_HOST: "${SMTP_HOST:-}"
+  SMTP_PORT: "${SMTP_PORT:-587}"
+  SMTP_USER: "${SMTP_USER:-}"
+  SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+  SMTP_FROM: "${SMTP_FROM:-}"
+  SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+
+  LLM_TEST_TIMEOUT_SECONDS: "${LLM_TEST_TIMEOUT_SECONDS:-10}"
+  LLM_RETRY_ATTEMPTS: "${LLM_RETRY_ATTEMPTS:-3}"
+  LLM_RETRY_BASE_DELAY_SECONDS: "${LLM_RETRY_BASE_DELAY_SECONDS:-1.0}"
+  LLM_RETRY_MAX_DELAY_SECONDS: "${LLM_RETRY_MAX_DELAY_SECONDS:-8.0}"
+
 services:
   # ============================================
-  # 基础设施服务 (所有环境共用)
+  # Single production container
   # ============================================
-  redis:
-    image: redis:7-alpine
-    container_name: basjoo-redis
-    command: redis-server --appendonly yes
-    volumes:
-      - redis-data:/data
-    ports:
-      - "127.0.0.1:6379:6379"
+  basjoo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        GO_IMAGE: "${GO_IMAGE:-golang:alpine}"
+        VERSION: "${VERSION:-dev}"
+    container_name: basjoo
+    image: basjoo:latest
     restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:8000"
+      - "${HTTPS_PORT:-443}:${CONTAINER_HTTPS_PORT:-8443}"
+    environment:
+      <<: *basjoo-env
+    volumes:
+      # Keep this volume name: existing upgrades must keep admin accounts, the
+      # SQLite DB, .secret_key, .encryption_key and .agent_id.
+      - backend-data:/app/data
+      - ./ssl:/app/ssl:ro
     networks:
-      - basjoo-network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    profiles: ["prod", "dev"]
+      basjoo-network:
+        aliases:
+          # Backward compatibility for host-page test configs and old deploys.
+          - backend-prod
+    profiles: ["prod", "qdrant", "browser", "local-embed"]
 
+  # ============================================
+  # Optional: Qdrant vector backend
+  #   VECTOR_BACKEND=qdrant docker compose --profile qdrant up -d --build
+  # ============================================
   qdrant:
     image: qdrant/qdrant:latest
     container_name: basjoo-qdrant
@@ -59,14 +159,44 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    profiles: ["prod", "dev"]
+    profiles: ["qdrant"]
 
   # ============================================
-  # Self-hosted embedding provider (the `local` KB embedding provider)
+  # Optional: headless Chromium sidecar
+  #   CRAWLER_MODE=browser docker compose --profile browser up -d --build
+  # ============================================
+  browser:
+    build:
+      context: .
+      dockerfile: Dockerfile.browser
+      args:
+        GO_IMAGE: "${GO_IMAGE:-golang:alpine}"
+        DEBIAN_MIRROR: "${DEBIAN_MIRROR:-http://deb.debian.org}"
+    container_name: basjoo-browser
+    restart: unless-stopped
+    # Chromium needs far more than the default 64 MB /dev/shm.
+    shm_size: 512m
+    environment:
+      BROWSER_IDLE_TIMEOUT_SECONDS: "${BROWSER_IDLE_TIMEOUT_SECONDS:-120}"
+      BROWSER_MAX_CONCURRENT: "${BROWSER_MAX_CONCURRENT:-2}"
+      SSRF_PROTECTION_ENABLED: "${SSRF_PROTECTION_ENABLED:-false}"
+      TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS:-}"
+    networks:
+      - basjoo-network
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    profiles: ["browser"]
+
+  # ============================================
+  # Optional: self-hosted embedding provider (the `local` KB embedding provider)
   # OpenAI-compatible /v1/embeddings on port 80, no API key. Only reachable from
-  # basjoo-network. There is deliberately NO `depends_on: local-embed` on the
-  # backend: a failed model download must not block the app from starting — the
-  # example seed probes it lazily and self-heals on the next login.
+  # basjoo-network. Deliberately NO `depends_on` on basjoo: a failed model
+  # download must not block startup; the example seed probes lazily and
+  # self-heals on the next login.
   # ============================================
   local-embed:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
@@ -84,10 +214,9 @@ services:
     networks:
       - basjoo-network
     restart: unless-stopped
-    profiles: ["prod", "dev"]
+    profiles: ["local-embed"]
     healthcheck:
-      # TEI cpu-1.8 ships bash but no wget (curl does exist); probe /health via bash TCP,
-      # same style as the qdrant healthcheck above. Verified against a live TEI: exit 0.
+      # TEI cpu-1.8 ships bash but no wget (curl does exist); probe /health via bash TCP.
       test:
         - CMD
         - bash
@@ -101,228 +230,31 @@ services:
       retries: 20
       start_period: 120s
 
-  # Fetcher microservice — runs crawl4ai (AsyncWebCrawler, headless Chromium).
-  # Directory/env names still say `scrapling` (deployment-coupled); the container is `basjoo-crawler`.
-  scrapling-service:
-    build:
-      context: ./scrapling-service
-      dockerfile: Dockerfile
-      args:
-        # Override when a proxy mangles deb.debian.org (see .env.example).
-        DEBIAN_MIRROR: ${DEBIAN_MIRROR:-http://deb.debian.org}
-    container_name: basjoo-crawler
-    restart: unless-stopped
-    # Chromium needs far more than the default 64 MB /dev/shm.
-    shm_size: 512mb
-    environment:
-      # Same switch as the backend (see services/url_safety.py). Off by default.
-      - SSRF_PROTECTION_ENABLED=${SSRF_PROTECTION_ENABLED:-false}
-      # Comma-separated proxy IPs/CIDRs whose forwarded headers may be believed.
-      # Defaults to the docker bridge range: the backend is only reachable through
-      # nginx in this stack, and that keeps per-visitor buckets working out of the box.
-      - TRUSTED_PROXY_IPS=${TRUSTED_PROXY_IPS:-172.16.0.0/12}
-      - CRAWL4AI_NO_CLOUD_NOTICE=1
-    networks:
-      - basjoo-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      # The first browser launch is slow; no mem_limit on purpose (a 1.5 GB cap
-      # made crawls fail silently).
-      start_period: 60s
-    profiles: ["prod", "dev"]
-
   # ============================================
-  # 生产环境服务
+  # Dev environment services
   # ============================================
-  backend-prod:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      args:
-        DEBIAN_MIRROR: ${DEBIAN_MIRROR:-http://deb.debian.org}
-    container_name: basjoo-backend
-    environment:
-      - DATABASE_URL=sqlite:////app/data/basjoo.db
-      - REDIS_URL=redis://redis:6379/0
-      - QDRANT_URL=http://qdrant:6333
-      - SECRET_KEY=${SECRET_KEY:-}
-      - SECRET_KEY_FILE=${SECRET_KEY_FILE:-/app/data/.secret_key}
-      - DEFAULT_AGENT_ID=${DEFAULT_AGENT_ID:-}
-      - REQUIRE_SECRET_KEY=${REQUIRE_SECRET_KEY:-true}
-      # #40: the address visitors reach. Empty = trust nginx's forwarded headers.
-      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
-      - "ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}"
-      - "ALLOWED_METHODS=${ALLOWED_METHODS:-GET,POST,PUT,DELETE,OPTIONS}"
-      - "ALLOWED_HEADERS=${ALLOWED_HEADERS:-Content-Type,Authorization,X-Requested-With,Accept}"
-      - DEFAULT_RATE_LIMIT=1000
-      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
-      - JINA_API_KEY=${JINA_API_KEY:-}
-      - SILICONFLOW_API_KEY=${SILICONFLOW_API_KEY:-}
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
-      - ENCRYPTION_KEY_FILE=${ENCRYPTION_KEY_FILE:-/app/data/.encryption_key}
-      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-1000}
-      - RATE_LIMIT_BURST_SIZE=${RATE_LIMIT_BURST_SIZE:-200}
-      - LOGIN_RATE_LIMIT_MAX_ATTEMPTS=${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-5}
-      - LOGIN_RATE_LIMIT_WINDOW_SECONDS=${LOGIN_RATE_LIMIT_WINDOW_SECONDS:-300}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - LOCAL_EMBEDDING_BASE_URL=${LOCAL_EMBEDDING_BASE_URL:-http://local-embed:80/v1}
-      - LOCAL_EMBEDDING_MODEL=${LOCAL_EMBEDDING_MODEL:-ibm-granite/granite-embedding-97m-multilingual-r2}
-      - SMTP_HOST=${SMTP_HOST:-}
-      - SMTP_PORT=${SMTP_PORT:-587}
-      - SMTP_USER=${SMTP_USER:-}
-      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
-      - SMTP_FROM=${SMTP_FROM:-}
-      - SMTP_USE_TLS=${SMTP_USE_TLS:-true}
-      - SCRAPLING_SERVICE_URL=http://scrapling-service:8001
-      - SSRF_PROTECTION_ENABLED=${SSRF_PROTECTION_ENABLED:-false}
-      # Comma-separated proxy IPs/CIDRs whose forwarded headers may be believed.
-      # Defaults to the docker bridge range: the backend is only reachable through
-      # nginx in this stack, and that keeps per-visitor buckets working out of the box.
-      - TRUSTED_PROXY_IPS=${TRUSTED_PROXY_IPS:-172.16.0.0/12}
-    volumes:
-      - backend-data:/app/data
-    depends_on:
-      redis:
-        condition: service_healthy
-      qdrant:
-        condition: service_healthy
-      scrapling-service:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - basjoo-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    profiles: ["prod"]
-
-  frontend-prod:
-    build:
-      context: ./frontend-nextjs
-      dockerfile: Dockerfile
-    container_name: basjoo-frontend
-    restart: unless-stopped
-    networks:
-      - basjoo-network
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-    profiles: ["prod"]
-    depends_on:
-      - backend-prod
-
-  nginx:
-    build:
-      context: ./nginx
-      dockerfile: Dockerfile
-    container_name: basjoo-nginx
-    environment:
-      - SERVER_DOMAIN=${SERVER_DOMAIN:-}
-    ports:
-      - "80:8080"
-      - "443:8443"
-    volumes:
-      - ./ssl:/etc/nginx/ssl:ro
-    depends_on:
-      backend-prod:
-        condition: service_healthy
-      frontend-prod:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - basjoo-network
-    profiles: ["prod"]
-
-  # ============================================
-  # 开发环境服务
-  # ============================================
-  backend-dev:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.dev
-    container_name: basjoo-backend-dev
+  basjoo-dev:
+    image: golang:alpine
+    container_name: basjoo-dev
+    working_dir: /app
+    command: ["sh", "-c", "go run ./cmd/basjoo serve"]
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=sqlite:////app/data/basjoo.db
-      - REDIS_URL=redis://redis:6379/0
-      - QDRANT_URL=http://qdrant:6333
-      - SECRET_KEY=${SECRET_KEY:-dev-secret-key}
-      - SECRET_KEY_FILE=${SECRET_KEY_FILE:-/app/data/.secret_key}
-      - DEFAULT_AGENT_ID=${DEFAULT_AGENT_ID:-}
-      # #40: same knob as prod; empty here because the dev backend is reached directly.
-      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
-      - ALLOWED_ORIGINS=*
-      - ALLOWED_METHODS=GET,POST,PUT,DELETE,OPTIONS
-      - ALLOWED_HEADERS=Content-Type,Authorization,X-Requested-With,Accept
-      - DEFAULT_RATE_LIMIT=10000
-      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
-      - JINA_API_KEY=${JINA_API_KEY:-}
-      - SILICONFLOW_API_KEY=${SILICONFLOW_API_KEY:-}
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
-      - ENCRYPTION_KEY_FILE=${ENCRYPTION_KEY_FILE:-/app/data/.encryption_key}
-      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-1000}
-      - RATE_LIMIT_BURST_SIZE=${RATE_LIMIT_BURST_SIZE:-200}
-      - LOGIN_RATE_LIMIT_MAX_ATTEMPTS=${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-5}
-      - LOGIN_RATE_LIMIT_WINDOW_SECONDS=${LOGIN_RATE_LIMIT_WINDOW_SECONDS:-300}
-      - LOG_LEVEL=${LOG_LEVEL:-DEBUG}
-      - LOCAL_EMBEDDING_BASE_URL=${LOCAL_EMBEDDING_BASE_URL:-http://local-embed:80/v1}
-      - LOCAL_EMBEDDING_MODEL=${LOCAL_EMBEDDING_MODEL:-ibm-granite/granite-embedding-97m-multilingual-r2}
-      - SMTP_HOST=${SMTP_HOST:-}
-      - SMTP_PORT=${SMTP_PORT:-587}
-      - SMTP_USER=${SMTP_USER:-}
-      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
-      - SMTP_FROM=${SMTP_FROM:-}
-      - SMTP_USE_TLS=${SMTP_USE_TLS:-true}
-      - SCRAPLING_SERVICE_URL=http://scrapling-service:8001
-      - SSRF_PROTECTION_ENABLED=${SSRF_PROTECTION_ENABLED:-false}
-      # Comma-separated proxy IPs/CIDRs whose forwarded headers may be believed.
-      # Defaults to the docker bridge range: the backend is only reachable through
-      # nginx in this stack, and that keeps per-visitor buckets working out of the box.
-      - TRUSTED_PROXY_IPS=${TRUSTED_PROXY_IPS:-172.16.0.0/12}
+      <<: *basjoo-env
+      LOG_LEVEL: "${LOG_LEVEL:-DEBUG}"
+      HTTPS_PORT: "0"
+      GOTOOLCHAIN: "auto"
     volumes:
+      - .:/app
       - backend-data:/app/data
-      - ./backend:/app
-    depends_on:
-      redis:
-        condition: service_healthy
-      qdrant:
-        condition: service_healthy
-      scrapling-service:
-        condition: service_healthy
     restart: unless-stopped
     networks:
-      - basjoo-network
-    entrypoint: ["python3", "/app/docker-entrypoint.py"]
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+      basjoo-network:
+        aliases:
+          # Host-page nginx configs proxy /sdk.js to backend-dev:8000.
+          - backend-dev
     profiles: ["dev"]
-    develop:
-      watch:
-        - path: ./backend
-          target: /app
-          action: sync
-          ignore:
-            - __pycache__/
-            - "*.pyc"
-            - .pytest_cache/
-            - venv/
-            - data/
-            - .git/
-        - path: ./backend/requirements.txt
-          action: rebuild
 
   frontend-dev:
     build:
@@ -334,12 +266,12 @@ services:
     environment:
       - VITE_API_BASE_URL=
       - VITE_WS_BASE_URL=
-      - BACKEND_PROXY_TARGET=http://backend-dev:8000
+      - BACKEND_PROXY_TARGET=http://basjoo-dev:8000
     volumes:
       - ./frontend-nextjs:/app
       - /app/node_modules
     depends_on:
-      - backend-dev
+      - basjoo-dev
     restart: unless-stopped
     networks:
       - basjoo-network
@@ -356,12 +288,12 @@ services:
           action: rebuild
 
   # ============================================
-  # Widget cross-origin test host services
+  # Cross-origin widget test host pages
   # ============================================
   allowed-host:
     image: nginx:alpine
     container_name: basjoo-allowed-host
-    profiles: ["dev"]
+    profiles: ["dev", "test"]
     volumes:
       - ./tests/environments/host-pages/allowed-host:/usr/share/nginx/html:ro
       - ./tests/environments/host-pages/nginx-allowed.conf:/etc/nginx/conf.d/default.conf:ro
@@ -374,7 +306,7 @@ services:
   blocked-host:
     image: nginx:alpine
     container_name: basjoo-blocked-host
-    profiles: ["dev"]
+    profiles: ["dev", "test"]
     volumes:
       - ./tests/environments/host-pages/blocked-host:/usr/share/nginx/html:ro
       - ./tests/environments/host-pages/nginx-blocked.conf:/etc/nginx/conf.d/default.conf:ro
@@ -384,11 +316,11 @@ services:
     networks:
       - basjoo-network
 
-  # Widget test hosts (prod profile)
+  # Widget prod-like test hosts (`--profile test`, never started by prod)
   allowed-host-prod:
     image: nginx:alpine
     container_name: basjoo-allowed-host-prod
-    profiles: ["prod"]
+    profiles: ["test"]
     networks:
       - basjoo-network
     volumes:
@@ -399,7 +331,7 @@ services:
   blocked-host-prod:
     image: nginx:alpine
     container_name: basjoo-blocked-host-prod
-    profiles: ["prod"]
+    profiles: ["test"]
     networks:
       - basjoo-network
     volumes:
@@ -412,7 +344,6 @@ networks:
     driver: bridge
 
 volumes:
-  redis-data:
   backend-data:
   qdrant-data:
   local-embed-cache:
