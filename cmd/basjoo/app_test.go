@@ -868,6 +868,52 @@ func TestAppLeadsMacrosAnalyticsAndCSV(t *testing.T) {
 	}
 }
 
+func TestHTTPSRedirectPortResolution(t *testing.T) {
+	cases := []struct {
+		name            string
+		httpsPort       int
+		publicHTTPSPort int
+		wantLocation    string
+	}{
+		{
+			name:            "public port overrides container bind port",
+			httpsPort:       8443,
+			publicHTTPSPort: 443,
+			wantLocation:    "https://example.com/hello",
+		},
+		{
+			name:            "unset public port falls back to bind port",
+			httpsPort:       8443,
+			publicHTTPSPort: 0,
+			wantLocation:    "https://example.com:8443/hello",
+		},
+		{
+			name:            "custom public port is included",
+			httpsPort:       8443,
+			publicHTTPSPort: 9443,
+			wantLocation:    "https://example.com:9443/hello",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{
+				HTTPSPort:       tc.httpsPort,
+				PublicHTTPSPort: tc.publicHTTPSPort,
+			}
+			handler := web.HTTPSRedirectHandler("example.com", resolveHTTPSRedirectPort(cfg), nil)
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/hello", nil)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusMovedPermanently {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusMovedPermanently)
+			}
+			if got := rec.Header().Get("Location"); got != tc.wantLocation {
+				t.Fatalf("Location = %q, want %q", got, tc.wantLocation)
+			}
+		})
+	}
+}
+
 func TestAppCLISubcommands(t *testing.T) {
 	t.Run("version", func(t *testing.T) {
 		for _, arg := range []string{"version", "--version", "-v"} {
