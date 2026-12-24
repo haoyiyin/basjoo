@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"io/fs"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -33,9 +34,12 @@ func clearAssetEnv(t *testing.T) {
 
 func readRepoStatic(t *testing.T, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "backend", "static", name))
+	data, err := os.ReadFile(filepath.Join("static", name))
 	if err != nil {
 		t.Fatalf("read repo static %s: %v", name, err)
+	}
+	if len(data) == 0 {
+		t.Fatalf("read repo static %s: empty file", name)
 	}
 	return data
 }
@@ -68,7 +72,7 @@ func TestEmbeddedStaticAssets(t *testing.T) {
 			t.Fatalf("cache-control = %q", got)
 		}
 		if !bytes.Equal(rec.Body.Bytes(), readRepoStatic(t, "sdk.js")) {
-			t.Fatal("sdk.js body does not match backend/static/sdk.js")
+			t.Fatal("sdk.js body does not match internal/web/static/sdk.js")
 		}
 	})
 
@@ -89,7 +93,7 @@ func TestEmbeddedStaticAssets(t *testing.T) {
 				t.Fatalf("cache-control = %q", got)
 			}
 			if !bytes.Equal(rec.Body.Bytes(), readRepoStatic(t, "basjoo-logo.png")) {
-				t.Fatal("logo body does not match backend/static/basjoo-logo.png")
+				t.Fatal("logo body does not match internal/web/static/basjoo-logo.png")
 			}
 		})
 	}
@@ -107,7 +111,22 @@ func TestEmbeddedStaticAssets(t *testing.T) {
 			t.Fatalf("cache-control = %q", got)
 		}
 		if !bytes.Equal(rec.Body.Bytes(), readRepoStatic(t, "widget-demo.html")) {
-			t.Fatal("widget-demo body does not match backend/static/widget-demo.html")
+			t.Fatal("widget-demo body does not match internal/web/static/widget-demo.html")
+		}
+	})
+
+	t.Run("ReadStaticAsset", func(t *testing.T) {
+		for _, name := range []string{"sdk.js", "basjoo-logo.png", "widget-demo.html"} {
+			data, _, err := ReadStaticAsset(name, "")
+			if err != nil {
+				t.Fatalf("ReadStaticAsset(%q) error = %v", name, err)
+			}
+			if !bytes.Equal(data, readRepoStatic(t, name)) {
+				t.Fatalf("ReadStaticAsset(%q) body does not match internal/web/static/%s", name, name)
+			}
+		}
+		if _, _, err := ReadStaticAsset("../embed.go", ""); err == nil {
+			t.Fatal("ReadStaticAsset accepted traversal path ../embed.go")
 		}
 	})
 }
@@ -373,11 +392,29 @@ func TestAPIOnlyFallbackMode(t *testing.T) {
 		t.Fatalf("/unknown body = %q (%v)", rec.Body.String(), err)
 	}
 
-	// The default embedded SPA contains only .gitkeep.
+	// A .gitkeep-only SPA must behave like an API-only build.
+	gitkeepOnly := NewHandler(nil, &config.Config{AppName: "Basjoo"}, WithSPAFS(fstest.MapFS{".gitkeep": {Data: nil}}))
+	rec = httptest.NewRecorder()
+	gitkeepOnly.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Welcome to Basjoo API") {
+		t.Fatalf(".gitkeep-only root = %d %q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	gitkeepOnly.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.gitkeep", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("/.gitkeep status = %d, want 404", rec.Code)
+	}
+
+	// The default embedded SPA may contain built assets or only .gitkeep.
 	defaults := NewHandler(nil, &config.Config{AppName: "Basjoo"})
+	_, indexErr := fs.Stat(subFS(embeddedSPA, "spa"), "index.html")
 	rec = httptest.NewRecorder()
 	defaults.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Welcome to Basjoo API") {
+	if indexErr == nil {
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("default embedded root = %d content-type %q, want 200 text/html", rec.Code, rec.Header().Get("Content-Type"))
+		}
+	} else if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Welcome to Basjoo API") {
 		t.Fatalf("default embedded root = %d %q", rec.Code, rec.Body.String())
 	}
 }
