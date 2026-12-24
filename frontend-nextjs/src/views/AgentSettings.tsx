@@ -34,7 +34,7 @@ interface AgentSettingsFormData {
 
 // The console accent (hsl(48 96% 49%), the logo's yellow). This is the only
 // place the SPA may hold the value — it cannot import Python — and it must stay
-// equal to backend/constants.py: DEFAULT_WIDGET_COLOR and to the widget's
+// equal to internal/models/constants.go: DEFAULT_WIDGET_COLOR and to the widget's
 // widget/src/theme.ts: ACCENT (spec contract C1, issue #48).
 const DEFAULT_WIDGET_COLOR = '#F9CA02';
 const DEFAULT_HISTORY_DAYS = 30;
@@ -42,7 +42,7 @@ const DEFAULT_HISTORY_DAYS = 30;
 /**
  * #73 — the three prechat policies, in the order the select renders them.
  * Mirrors `Literal["off", "optional", "required"]` in
- * `backend/api/v1/schemas.py` (`AgentUpdateRequest.prechat_mode`).
+ * `internal/models/constants.go` (`AgentUpdateRequest.prechat_mode`).
  */
 const PRECHAT_MODES: PrechatMode[] = ['off', 'optional', 'required'];
 

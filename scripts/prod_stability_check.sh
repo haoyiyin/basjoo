@@ -458,7 +458,7 @@ fi
 HTTP5XX=$((HTTP5XX + burst_failures))
 
 log_step "Container log scan"
-docker compose --profile prod logs --no-color backend-prod frontend-prod nginx redis qdrant > "$LOG_SCAN_FILE" 2>&1 || true
+docker compose --profile prod logs --no-color basjoo > "$LOG_SCAN_FILE" 2>&1 || true
 LOG_ERRORS=$(python3 - <<'PY' "$LOG_SCAN_FILE"
 import re, sys
 text = open(sys.argv[1], 'r', encoding='utf-8', errors='ignore').read().lower()

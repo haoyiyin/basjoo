@@ -52,7 +52,7 @@ ensure_swap() {
 ensure_swap
 
 printf '%s\n' '==> Preparing .env for zero-config deployment'
-BASJOO_PROJECT_ROOT="$SCRIPT_DIR" python3 "$SCRIPT_DIR/backend/env_bootstrap.py"
+"$SCRIPT_DIR/bootstrap-env.sh"
 
 printf '%s\n' '==> Starting Basjoo production stack'
 $DOCKER_BIN compose --project-directory "$SCRIPT_DIR" --profile prod up -d --build
@@ -62,5 +62,4 @@ printf '%s\n' 'Deployment started.'
 printf '%s\n' 'Check status with:'
 printf '  %s\n' "$DOCKER_BIN compose --project-directory \"$SCRIPT_DIR\" --profile prod ps"
 printf '%s\n' 'Check logs with:'
-printf '  %s\n' "$DOCKER_BIN compose --project-directory \"$SCRIPT_DIR\" --profile prod logs -f backend-prod"
-printf '  %s\n' "$DOCKER_BIN compose --project-directory \"$SCRIPT_DIR\" --profile prod logs -f nginx"
+printf '  %s\n' "$DOCKER_BIN compose --project-directory \"$SCRIPT_DIR\" --profile prod logs -f basjoo"

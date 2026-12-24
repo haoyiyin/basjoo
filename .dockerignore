@@ -1,0 +1,17 @@
+.git
+**/node_modules
+data/
+ssl/
+tests/
+backend/
+scrapling-service/
+nginx/
+*.db*
+*.log
+.env
+.env.*
+!.env.example
+.worktrees/
+tmp/
+basjoo
+basjoo-browser

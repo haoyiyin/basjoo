@@ -64,6 +64,14 @@ pnpm-debug.log*
 lerna-debug.log*
 
 # 构建产物
+# 编译生成的嵌入式 SPA 文件（保留占位文件）
+internal/web/spa/*
+!internal/web/spa/.gitkeep
+
+# 根目录 Go 编译产物
+/basjoo
+/basjoo-browser
+
 dist/
 dist-ssr/
 *.local
@@ -108,7 +116,6 @@ dmypy.json
 *.tsbuildinfo
 
 # Docker
-.dockerignore
 !frontend-nextjs/.dockerignore
 !scrapling-service/.dockerignore
 !backend/.dockerignore
